@@ -30,6 +30,7 @@
 * Mitigated an issue where remote config could be downloaded, and A/B test requests sent, while requests queued under the placeholder device ID were still waiting to be sent.
 * Mitigated an issue where an event could be sent with a negative duration, for example a timed event ended right after it started. A negative duration is now sent as 0.
 * Mitigated an issue where calling "Countly.initShared" or "Countly.createInstance" again ignored the new config without a warning.
+* Mitigated an issue where user property modifiers ("increment", "incrementBy", "multiply", "saveMax", "saveMin", "setOnce", "push", "pushUnique" and "pull") did not change the property. They are now sent under the property they modify.
 
 ## 26.1.0
 

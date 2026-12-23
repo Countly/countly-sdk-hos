@@ -8,10 +8,22 @@ import { CountlyFeature, SegmentationMap, SegmentationValue } from '../../types/
 const PREDEFINED_KEYS: string[] = ['name', 'username', 'email', 'organization', 'phone', 'picture', 'gender', 'byear'];
 const PICTURE_MAX_LEN: number = 4096;
 
+/** One pending modifier of a custom property: its operator ($inc, $push, ...) and value. */
+class PendingModifier {
+  op: string;
+  value: number | string | string[];
+
+  constructor(op: string, value: number | string | string[]) {
+    this.op = op;
+    this.value = value;
+  }
+}
+
 /**
  * Buffered user-profile edits. Predefined fields go at the JSON top level;
- * everything else is nested under "custom". Modifier ops ($inc, $push, ...)
- * accumulate per-key so multiple push() calls become one array.
+ * everything else is nested under "custom". A modified property is sent as
+ * `"<property>": { "<op>": value }`, and repeated push() calls on a property
+ * become one array.
  *
  * Mutation methods (setProperty / setProperties / modifiers / clear)
  * auto-trigger an EVENTS-ONLY flush when the events queue is non-empty.
@@ -30,7 +42,7 @@ export class ModuleUserProfile extends ModuleBase {
   private core: SdkCore;
   private predefined: Record<string, SegmentationValue> = {};
   private customSet: Record<string, SegmentationValue> = {};
-  private modifiers: Record<string, Record<string, SegmentationValue | string[] | number[]>> = {};
+  private modifiers: Record<string, PendingModifier> = {};
   private pending: boolean = false;
   private chain: Promise<void> = Promise.resolve();
 
@@ -227,14 +239,10 @@ export class ModuleUserProfile extends ModuleBase {
     }
     const modKeys: string[] = Object.keys(this.modifiers);
     for (let i = 0; i < modKeys.length; i++) {
-      const mod: string = modKeys[i];
-      const entries: Record<string, SegmentationValue | string[] | number[]> = this.modifiers[mod];
-      const entryKeys: string[] = Object.keys(entries);
-      const entryObj: Record<string, Object> = {};
-      for (let j = 0; j < entryKeys.length; j++) {
-        entryObj[entryKeys[j]] = entries[entryKeys[j]] as Object;
-      }
-      custom[mod] = entryObj as Object;
+      const modifier: PendingModifier = this.modifiers[modKeys[i]];
+      const entry: Record<string, Object> = {};
+      entry[modifier.op] = modifier.value as Object;
+      custom[modKeys[i]] = entry as Object;
     }
     if (Object.keys(custom).length > 0) {
       userDetails['custom'] = custom as Object | null;
@@ -269,8 +277,7 @@ export class ModuleUserProfile extends ModuleBase {
       return;
     }
     const truncatedKey: string = Utils.truncate(key, this.config.limits.maxKeyLength);
-    if (!this.modifiers[modName]) this.modifiers[modName] = {};
-    this.modifiers[modName][truncatedKey] = value;
+    this.modifiers[truncatedKey] = new PendingModifier(modName, value);
     this.pending = true;
     this.applyCacheLimitToMods();
     this.scheduleAutoSave();
@@ -283,16 +290,12 @@ export class ModuleUserProfile extends ModuleBase {
       return;
     }
     const truncatedKey: string = Utils.truncate(key, this.config.limits.maxKeyLength);
-    if (!this.modifiers[modName]) this.modifiers[modName] = {};
-    const current = this.modifiers[modName][truncatedKey];
-    let arr: string[] = [];
-    if (Array.isArray(current)) {
-      arr = current as string[];
-    } else if (current !== undefined) {
-      arr = [current as string];
+    const current: PendingModifier | undefined = this.modifiers[truncatedKey];
+    if (current !== undefined && current.op === modName) {
+      (current.value as string[]).push(value);
+    } else {
+      this.modifiers[truncatedKey] = new PendingModifier(modName, [value]);
     }
-    arr.push(value);
-    this.modifiers[modName][truncatedKey] = arr;
     this.pending = true;
     this.applyCacheLimitToMods();
     this.scheduleAutoSave();
@@ -318,51 +321,18 @@ export class ModuleUserProfile extends ModuleBase {
     this.config.logger.d(`[ModuleUserProfile] applyCustomCacheLimit, dropped ${dropCount} oldest key(s) to fit upcl=${limit}`);
   }
 
+  /** `upcl` enforcement for modified properties: drops the oldest ones beyond the limit. */
   private applyCacheLimitToMods(): void {
     const limit: number = this.config.serverConfig.userPropertyCacheLimit;
-    // Aggregate distinct keys across all modifier ops. Our shape is
-    // `op → key → value`; a "distinct key" is the union of inner keys
-    // across ops. Drop the oldest (insertion order across the union).
-    const seen: string[] = [];
-    const owners: Record<string, string[]> = {};
-    const opKeys: string[] = Object.keys(this.modifiers);
-    for (let i = 0; i < opKeys.length; i++) {
-      const op: string = opKeys[i];
-      const innerKeys: string[] = Object.keys(this.modifiers[op]);
-      for (let j = 0; j < innerKeys.length; j++) {
-        const k: string = innerKeys[j];
-        if (seen.indexOf(k) === -1) {
-          seen.push(k);
-          owners[k] = [op];
-        } else {
-          owners[k].push(op);
-        }
-      }
+    const keys: string[] = Object.keys(this.modifiers);
+    if (keys.length <= limit) return;
+    const dropCount: number = keys.length - limit;
+    const rebuilt: Record<string, PendingModifier> = {};
+    for (let i = dropCount; i < keys.length; i++) {
+      rebuilt[keys[i]] = this.modifiers[keys[i]];
     }
-    if (seen.length <= limit) return;
-    const dropCount: number = seen.length - limit;
-    const rebuiltOuter: Record<string, Record<string, SegmentationValue | string[] | number[]>> = {};
-    for (let i = 0; i < opKeys.length; i++) {
-      rebuiltOuter[opKeys[i]] = {};
-    }
-    for (let i = dropCount; i < seen.length; i++) {
-      const k: string = seen[i];
-      const ownerOps: string[] = owners[k];
-      for (let o = 0; o < ownerOps.length; o++) {
-        rebuiltOuter[ownerOps[o]][k] = this.modifiers[ownerOps[o]][k];
-      }
-    }
-    // Drop ops that ended up empty after the prune so callers' `Object.keys(modifiers)`
-    // stays meaningful.
-    const finalOuter: Record<string, Record<string, SegmentationValue | string[] | number[]>> = {};
-    const rebuiltOps: string[] = Object.keys(rebuiltOuter);
-    for (let i = 0; i < rebuiltOps.length; i++) {
-      if (Object.keys(rebuiltOuter[rebuiltOps[i]]).length > 0) {
-        finalOuter[rebuiltOps[i]] = rebuiltOuter[rebuiltOps[i]];
-      }
-    }
+    this.modifiers = rebuilt;
     this.config.logger.d(`[ModuleUserProfile] applyCacheLimitToMods, dropped ${dropCount} oldest key(s) to fit upcl=${limit}`);
-    this.modifiers = finalOuter;
   }
 
 }

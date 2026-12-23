@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect } from '@ohos/hypium';
 import { buildHarness, flushTick, Harness, TestableCountlyConfig, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder } from './TestHelpers';
 import { SegmentationMap } from '../../../main/ets/types/Types';
 import { CountlyConfig } from '../../../main/ets/CountlyConfig';
+import { RecordedCall } from './doubles/FakeNetwork';
 
 /** Parse the URL-encoded `user_details` JSON out of a recorded request body. */
 function parseUserDetails(data: string): Record<string, Object> {
@@ -12,6 +13,24 @@ function parseUserDetails(data: string): Record<string, Object> {
   const amp: number = tail.indexOf('&');
   if (amp !== -1) tail = tail.substring(0, amp);
   return JSON.parse(decodeURIComponent(tail)) as Record<string, Object>;
+}
+
+/**
+ * The value of one modifier of a custom property, read from the form the server
+ * reads: `custom: { <property>: { <modifier>: value } }`. Asserts the property
+ * holds exactly that one modifier.
+ */
+function modifierOf(custom: Record<string, Object>, property: string, modifier: string): Object {
+  const entry: Record<string, Object> = custom[property] as Record<string, Object>;
+  expect(entry !== undefined).assertTrue();
+  expect(Object.keys(entry).length).assertEqual(1);
+  expect(custom[modifier] === undefined).assertTrue();
+  return entry[modifier];
+}
+
+/** Every `user_details` the SDK sent, in send order, parsed. */
+function allUserDetails(h: Harness): Record<string, Object>[] {
+  return h.network.findCallsWithParam('user_details=').map((c: RecordedCall) => parseUserDetails(c.data));
 }
 
 // Helpers mirroring the Android private methods in scUP_UserProfileTests.java.
@@ -56,15 +75,15 @@ function scUP_sendSameData(h: Harness): void {
 function scUP_expectUserDataModifiers(ud: Record<string, Object>, expectedA: string): void {
   const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
   expect(custom['a12345'] as string).assertEqual(expectedA);
-  expect((custom['$inc'] as Record<string, Object>)['b12345'] as number).assertEqual(1);
-  expect((custom['$inc'] as Record<string, Object>)['c12345'] as number).assertEqual(10);
-  expect((custom['$mul'] as Record<string, Object>)['d12345'] as number).assertEqual(20);
-  expect((custom['$max'] as Record<string, Object>)['e12345'] as number).assertEqual(100);
-  expect((custom['$min'] as Record<string, Object>)['f12345'] as number).assertEqual(50);
-  expect((custom['$setOnce'] as Record<string, Object>)['g12345'] as string).assertEqual('200');
-  const addToSet: string[] = (custom['$addToSet'] as Record<string, Object>)['h12345'] as string[];
-  const push: string[] = (custom['$push'] as Record<string, Object>)['i12345'] as string[];
-  const pull: string[] = (custom['$pull'] as Record<string, Object>)['k12345'] as string[];
+  expect(modifierOf(custom, 'b12345', '$inc') as number).assertEqual(1);
+  expect(modifierOf(custom, 'c12345', '$inc') as number).assertEqual(10);
+  expect(modifierOf(custom, 'd12345', '$mul') as number).assertEqual(20);
+  expect(modifierOf(custom, 'e12345', '$max') as number).assertEqual(100);
+  expect(modifierOf(custom, 'f12345', '$min') as number).assertEqual(50);
+  expect(modifierOf(custom, 'g12345', '$setOnce') as string).assertEqual('200');
+  const addToSet: string[] = modifierOf(custom, 'h12345', '$addToSet') as string[];
+  const push: string[] = modifierOf(custom, 'i12345', '$push') as string[];
+  const pull: string[] = modifierOf(custom, 'k12345', '$pull') as string[];
   expect(addToSet[0]).assertEqual('morning');
   expect(push[0]).assertEqual('morning');
   expect(pull[0]).assertEqual('morning');
@@ -104,9 +123,26 @@ export default function userProfileTest() {
       h.instance.userProfile.saveMin('worst', 1);
       await h.instance.userProfile.save();
       await flushTick(60);
-      const call = h.network.findCallsWithParam('user_details=')[0];
-      expect(call !== undefined).assertTrue();
-      expect(call.data.indexOf('%24inc') !== -1 || call.data.indexOf('$inc') !== -1).assertTrue();
+      const calls = h.network.findCallsWithParam('user_details=');
+      expect(calls.length).assertEqual(1);
+      const custom: Record<string, Object> = parseUserDetails(calls[0].data)['custom'] as Record<string, Object>;
+      expect(modifierOf(custom, 'counter', '$inc') as number).assertEqual(1);
+      expect(modifierOf(custom, 'points', '$inc') as number).assertEqual(5);
+      expect(modifierOf(custom, 'score', '$mul') as number).assertEqual(2);
+      expect(modifierOf(custom, 'best', '$max') as number).assertEqual(100);
+      expect(modifierOf(custom, 'worst', '$min') as number).assertEqual(1);
+      expect(Object.keys(custom).length).assertEqual(5);
+    });
+
+    it('modifiers_sentUnderTheirProperty_exactWireText', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.incrementBy('visits', 5);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const calls = h.network.findCallsWithParam('user_details=');
+      expect(calls.length).assertEqual(1);
+      const decoded: string = decodeURIComponent(calls[0].data);
+      expect(decoded.indexOf('user_details={"custom":{"visits":{"$inc":5}}}') !== -1).assertTrue();
     });
 
     it('modifiers_pushAccumulates', 0, async () => {
@@ -318,12 +354,9 @@ export default function userProfileTest() {
 
       const ud: Record<string, Object> = parseUserDetails(h.network.findCallsWithParam('user_details=')[0].data);
       const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
-      const inc: Record<string, Object> = custom['$inc'] as Record<string, Object>;
-      const mul: Record<string, Object> = custom['$mul'] as Record<string, Object>;
-      const addToSet: Record<string, Object> = custom['$addToSet'] as Record<string, Object>;
-      expect(inc['key_inc'] as number).assertEqual(1);
-      expect(mul['key_mul'] as number).assertEqual(2);
-      const set: string[] = addToSet['key_set'] as string[];
+      expect(modifierOf(custom, 'key_inc', '$inc') as number).assertEqual(1);
+      expect(modifierOf(custom, 'key_mul', '$mul') as number).assertEqual(2);
+      const set: string[] = modifierOf(custom, 'key_set', '$addToSet') as string[];
       expect(set.length).assertEqual(2);
       expect(set[0]).assertEqual('test1');
       expect(set[1]).assertEqual('test2');
@@ -417,12 +450,9 @@ export default function userProfileTest() {
 
       const ud: Record<string, Object> = parseUserDetails(h.network.findCallsWithParam('user_details=')[0].data);
       const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
-      const inc: Record<string, Object> = custom['$inc'] as Record<string, Object>;
-      const mul: Record<string, Object> = custom['$mul'] as Record<string, Object>;
-      const push: Record<string, Object> = custom['$push'] as Record<string, Object>;
-      expect(inc['key_inc_wi'] as number).assertEqual(1);
-      expect(mul['key_mul_wi'] as number).assertEqual(2);
-      const arr: string[] = push['key_push_r'] as string[];
+      expect(modifierOf(custom, 'key_inc_wi', '$inc') as number).assertEqual(1);
+      expect(modifierOf(custom, 'key_mul_wi', '$mul') as number).assertEqual(2);
+      const arr: string[] = modifierOf(custom, 'key_push_r', '$push') as string[];
       expect(arr.length).assertEqual(2);
       expect(arr[0]).assertEqual('test1');
       expect(arr[1]).assertEqual('test3');
@@ -670,15 +700,15 @@ export default function userProfileTest() {
       const ud: Record<string, Object> = parseUserDetails(h.network.findCallsWithParam('user_details=')[0].data);
       const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
       expect(custom['a12345'] as string).assertEqual('My Property');
-      expect((custom['$inc'] as Record<string, Object>)['b12345'] as number).assertEqual(1);
-      expect((custom['$inc'] as Record<string, Object>)['c12345'] as number).assertEqual(10);
-      expect((custom['$mul'] as Record<string, Object>)['d12345'] as number).assertEqual(20);
-      expect((custom['$max'] as Record<string, Object>)['e12345'] as number).assertEqual(100);
-      expect((custom['$min'] as Record<string, Object>)['f12345'] as number).assertEqual(50);
-      expect((custom['$setOnce'] as Record<string, Object>)['g12345'] as string).assertEqual('200');
-      const addToSet: string[] = (custom['$addToSet'] as Record<string, Object>)['h12345'] as string[];
-      const push: string[] = (custom['$push'] as Record<string, Object>)['i12345'] as string[];
-      const pull: string[] = (custom['$pull'] as Record<string, Object>)['k12345'] as string[];
+      expect(modifierOf(custom, 'b12345', '$inc') as number).assertEqual(1);
+      expect(modifierOf(custom, 'c12345', '$inc') as number).assertEqual(10);
+      expect(modifierOf(custom, 'd12345', '$mul') as number).assertEqual(20);
+      expect(modifierOf(custom, 'e12345', '$max') as number).assertEqual(100);
+      expect(modifierOf(custom, 'f12345', '$min') as number).assertEqual(50);
+      expect(modifierOf(custom, 'g12345', '$setOnce') as string).assertEqual('200');
+      const addToSet: string[] = modifierOf(custom, 'h12345', '$addToSet') as string[];
+      const push: string[] = modifierOf(custom, 'i12345', '$push') as string[];
+      const pull: string[] = modifierOf(custom, 'k12345', '$pull') as string[];
       expect(addToSet[0]).assertEqual('morning');
       expect(push[0]).assertEqual('morning');
       expect(pull[0]).assertEqual('morning');
@@ -728,15 +758,15 @@ export default function userProfileTest() {
     const expectUserDataModifiers = (ud: Record<string, Object>, expectedA: string): void => {
       const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
       expect(custom['a12345'] as string).assertEqual(expectedA);
-      expect((custom['$inc'] as Record<string, Object>)['b12345'] as number).assertEqual(1);
-      expect((custom['$inc'] as Record<string, Object>)['c12345'] as number).assertEqual(10);
-      expect((custom['$mul'] as Record<string, Object>)['d12345'] as number).assertEqual(20);
-      expect((custom['$max'] as Record<string, Object>)['e12345'] as number).assertEqual(100);
-      expect((custom['$min'] as Record<string, Object>)['f12345'] as number).assertEqual(50);
-      expect((custom['$setOnce'] as Record<string, Object>)['g12345'] as string).assertEqual('200');
-      const addToSet: string[] = (custom['$addToSet'] as Record<string, Object>)['h12345'] as string[];
-      const push: string[] = (custom['$push'] as Record<string, Object>)['i12345'] as string[];
-      const pull: string[] = (custom['$pull'] as Record<string, Object>)['k12345'] as string[];
+      expect(modifierOf(custom, 'b12345', '$inc') as number).assertEqual(1);
+      expect(modifierOf(custom, 'c12345', '$inc') as number).assertEqual(10);
+      expect(modifierOf(custom, 'd12345', '$mul') as number).assertEqual(20);
+      expect(modifierOf(custom, 'e12345', '$max') as number).assertEqual(100);
+      expect(modifierOf(custom, 'f12345', '$min') as number).assertEqual(50);
+      expect(modifierOf(custom, 'g12345', '$setOnce') as string).assertEqual('200');
+      const addToSet: string[] = modifierOf(custom, 'h12345', '$addToSet') as string[];
+      const push: string[] = modifierOf(custom, 'i12345', '$push') as string[];
+      const pull: string[] = modifierOf(custom, 'k12345', '$pull') as string[];
       expect(addToSet[0]).assertEqual('morning');
       expect(push[0]).assertEqual('morning');
       expect(pull[0]).assertEqual('morning');
