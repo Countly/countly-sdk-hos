@@ -7,6 +7,9 @@ import { CountlyFeature, SegmentationMap, SegmentationValue } from '../../types/
 
 const PREDEFINED_KEYS: string[] = ['name', 'username', 'email', 'organization', 'phone', 'picture', 'gender', 'byear'];
 const PICTURE_MAX_LEN: number = 4096;
+const ARRAY_MODIFIERS: string[] = ['$push', '$addToSet', '$pull'];
+// The server stores longer numbers as text, so a combined value stays within this.
+const MAX_COMBINED_NUMBER: number = 999999999999999;
 
 /** One pending modifier of a custom property: its operator ($inc, $push, ...) and value. */
 class PendingModifier {
@@ -22,8 +25,13 @@ class PendingModifier {
 /**
  * Buffered user-profile edits. Predefined fields go at the JSON top level;
  * everything else is nested under "custom". A modified property is sent as
- * `"<property>": { "<op>": value }`, and repeated push() calls on a property
- * become one array.
+ * `"<property>": { "<op>": value }`.
+ *
+ * Until a save, the same modifier called again on a property is combined
+ * with the pending one (increments add up, push collects, ...), and a new
+ * plain value replaces the pending one. Any other change to a property that
+ * has a pending change saves the pending changes first, so the requests keep
+ * the call order.
  *
  * Mutation methods (setProperty / setProperties / modifiers / clear)
  * auto-trigger an EVENTS-ONLY flush when the events queue is non-empty.
@@ -32,11 +40,9 @@ class PendingModifier {
  * (recordEvent prelude, begin/update/end session, heartbeat tick,
  * device-id change). With no events buffered the auto-trigger no-ops.
  *
- * Triggers serialize through `this.chain` so a burst of synchronous calls
- * (e.g. `setProperty('a','1'); setProperty('a','2'); ...`) coalesces into
- * one request reading the latest buffer state. The first chain entry in a
- * burst writes the merged final state and clears `pending` synchronously
- * before awaiting `enqueue`; later entries see `pending=false` and bail.
+ * Every flush and save runs in order on `this.chain`. A save takes the
+ * buffers out synchronously when its entry runs, after the changes settled
+ * before a different change (`settled`), which go first in call order.
  */
 export class ModuleUserProfile extends ModuleBase {
   private core: SdkCore;
@@ -44,6 +50,7 @@ export class ModuleUserProfile extends ModuleBase {
   private customSet: Record<string, SegmentationValue> = {};
   private modifiers: Record<string, PendingModifier> = {};
   private pending: boolean = false;
+  private settled: Record<string, Object | null>[] = [];
   private chain: Promise<void> = Promise.resolve();
 
   constructor(config: InternalConfig, core: SdkCore) {
@@ -63,7 +70,8 @@ export class ModuleUserProfile extends ModuleBase {
     }
   }
 
-  public hasPendingChanges(): boolean { return this.pending; }
+  /** True while changes wait to be saved, including those settled before a different change. */
+  public hasPendingChanges(): boolean { return this.pending || this.settled.length > 0; }
 
   public setProperty(key: string, value: SegmentationValue): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'setProperty')) return;
@@ -79,6 +87,8 @@ export class ModuleUserProfile extends ModuleBase {
   public setProperties(data: SegmentationMap): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'setProperties')) return;
     const keys: string[] = Object.keys(data);
+    const accepted: string[] = [];
+    const modified: string[] = [];
     for (let i = 0; i < keys.length; i++) {
       const key: string = keys[i];
       const value: SegmentationValue = data[key];
@@ -94,6 +104,16 @@ export class ModuleUserProfile extends ModuleBase {
         this.config.logger.d(`[ModuleUserProfile] setProperties, '${key}' filtered out by user-property filter, ignored`);
         continue;
       }
+      accepted.push(key);
+      if (PREDEFINED_KEYS.indexOf(key) === -1) {
+        const truncatedKey: string = Utils.truncate(key, this.config.limits.maxKeyLength);
+        if (this.modifiers[truncatedKey] !== undefined) modified.push(truncatedKey);
+      }
+    }
+    this.settleBefore(modified);
+    for (let i = 0; i < accepted.length; i++) {
+      const key: string = accepted[i];
+      const value: SegmentationValue = data[key];
       if (PREDEFINED_KEYS.indexOf(key) !== -1) {
         if (typeof value === 'string') {
           const maxLen: number = key === 'picture' ? PICTURE_MAX_LEN : this.config.limits.maxValueSize;
@@ -141,15 +161,15 @@ export class ModuleUserProfile extends ModuleBase {
   }
   public push(key: string, value: string): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'push')) return;
-    this.appendModifierArray('$push', key, Utils.truncate(value, this.config.limits.maxValueSize));
+    this.addModifier('$push', key, Utils.truncate(value, this.config.limits.maxValueSize));
   }
   public pushUnique(key: string, value: string): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'pushUnique')) return;
-    this.appendModifierArray('$addToSet', key, Utils.truncate(value, this.config.limits.maxValueSize));
+    this.addModifier('$addToSet', key, Utils.truncate(value, this.config.limits.maxValueSize));
   }
   public pull(key: string, value: string): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'pull')) return;
-    this.appendModifierArray('$pull', key, Utils.truncate(value, this.config.limits.maxValueSize));
+    this.addModifier('$pull', key, Utils.truncate(value, this.config.limits.maxValueSize));
   }
 
   /**
@@ -180,11 +200,7 @@ export class ModuleUserProfile extends ModuleBase {
    * With no events the task no-ops.
    */
   private scheduleAutoSave(): Promise<void> {
-    const next: Promise<void> = this.chain.then((): Promise<void> => this.gatedEventsFlushOnly());
-    this.chain = next.catch((err: Object): void => {
-      this.config.logger.e(`[ModuleUserProfile] auto events flush failed: ${err}`);
-    });
-    return next;
+    return this.appendToChain((): Promise<void> => this.gatedEventsFlushOnly(), 'auto events flush');
   }
 
   /**
@@ -195,9 +211,14 @@ export class ModuleUserProfile extends ModuleBase {
    * without first recording an event.
    */
   private scheduleUnconditionalSave(): Promise<void> {
-    const next: Promise<void> = this.chain.then((): Promise<void> => this.flushEventsThenSave());
+    return this.appendToChain((): Promise<void> => this.flushEventsThenSave(true), 'explicit save');
+  }
+
+  /** Runs `task` after everything already on the chain; a failure is logged and does not stop later entries. */
+  private appendToChain(task: () => Promise<void>, label: string): Promise<void> {
+    const next: Promise<void> = this.chain.then(task);
     this.chain = next.catch((err: Object): void => {
-      this.config.logger.e(`[ModuleUserProfile] explicit save failed: ${err}`);
+      this.config.logger.e(`[ModuleUserProfile] ${label} failed: ${err}`);
     });
     return next;
   }
@@ -207,22 +228,54 @@ export class ModuleUserProfile extends ModuleBase {
     await this.core.flushEvents();
   }
 
-  private async flushEventsThenSave(): Promise<void> {
+  private async flushEventsThenSave(includePending: boolean): Promise<void> {
     // Order matters: events first so any in-memory event batch lands in the
     // request queue ahead of the user_details request.
     await this.core.flushEvents();
-    await this.saveInternal();
+    await this.saveInternal(includePending);
   }
 
-  private async saveInternal(): Promise<void> {
-    if (!this.pending) return;
+  /**
+   * Sends the settled changes, oldest first, then (with `includePending`)
+   * the buffers. All of it is taken out synchronously before awaiting
+   * enqueue, so a change made meanwhile owns a later request instead of
+   * being sent twice or out of order. Tradeoff: enqueue rejection drops the
+   * body, same drop-on-failure model as ModuleEvents.flushEventQueue.
+   */
+  private async saveInternal(includePending: boolean): Promise<void> {
+    const requests: Record<string, Object | null>[] = this.settled;
+    this.settled = [];
     if (!this.core.consentModule.hasConsent(CountlyFeature.USERS)) {
-      this.pending = false;
+      if (includePending) this.pending = false;
       return;
     }
-    // `Record<string, Object | null>` makes the "empty string == delete me
-    // == wire null" convention explicit at the type level, instead of the
-    // `as unknown as Object` double-cast hole that was here before.
+    if (includePending && this.pending) requests.push(this.takePendingChanges());
+    for (let i = 0; i < requests.length; i++) {
+      await this.enqueueUserDetails(requests[i]);
+    }
+  }
+
+  /**
+   * Makes room for a change to `properties` that cannot be combined with
+   * their pending changes. With the users consent, the pending changes are
+   * settled now and saved on the chain, ahead of the new change. Without it
+   * nothing would be sent anyway, so the pending changes of those properties
+   * are dropped and the new change replaces them.
+   */
+  private settleBefore(properties: string[]): void {
+    if (properties.length === 0) return;
+    if (!this.core.consentModule.hasConsent(CountlyFeature.USERS)) {
+      this.customSet = withoutKeys(this.customSet, properties);
+      this.modifiers = withoutKeys(this.modifiers, properties);
+      return;
+    }
+    this.settled.push(this.takePendingChanges());
+    this.appendToChain((): Promise<void> => this.flushEventsThenSave(false), 'save before a different change');
+  }
+
+  /** Builds the `user_details` object from the pending changes and empties the buffers. */
+  private takePendingChanges(): Record<string, Object | null> {
+    // An empty string deletes the property on the server, which reads it as null.
     const userDetails: Record<string, Object | null> = {};
     const predKeys: string[] = Object.keys(this.predefined);
     for (let i = 0; i < predKeys.length; i++) {
@@ -247,54 +300,43 @@ export class ModuleUserProfile extends ModuleBase {
     if (Object.keys(custom).length > 0) {
       userDetails['custom'] = custom as Object | null;
     }
-
-    const params: Record<string, string> = this.core.requestBuilder.baseParams();
-    params['user_details'] = JSON.stringify(userDetails);
-    const body: string = Utils.buildQueryString(params);
-
-    // Clear buffer + pending SYNCHRONOUSLY before awaiting enqueue. The
-    // auto-save chain serialises calls within the module, but `core.
-    // saveUserProfileIfPending` (called by ModuleEvents/Sessions/DeviceId)
-    // calls our public `save()` which also goes through the chain. The
-    // chain promise stays open across `await enqueue`, so if a fresh
-    // mutation arrives it would re-mark pending and the *next* chain
-    // entry would re-enqueue the SAME data. Clearing here ensures the
-    // next entry's saveInternal sees a clean slate and the new mutation
-    // owns its own enqueue. Tradeoff: enqueue rejection drops the body,
-    // same drop-on-failure model as ModuleEvents.flushEventQueue.
     this.predefined = {};
     this.customSet = {};
     this.modifiers = {};
     this.pending = false;
-
-    await this.core.requestQueue.enqueue(body);
+    return userDetails;
   }
 
+  /** Queues one `user_details` request. */
+  private async enqueueUserDetails(userDetails: Record<string, Object | null>): Promise<void> {
+    const params: Record<string, string> = this.core.requestBuilder.baseParams();
+    params['user_details'] = JSON.stringify(userDetails);
+    await this.core.requestQueue.enqueue(Utils.buildQueryString(params));
+  }
+
+  /**
+   * Records one modifier. The same modifier on a property that has it
+   * pending is combined with it; any other pending change of the property
+   * is settled first.
+   */
   private addModifier(modName: string, key: string, value: number | string): void {
     if (Utils.isNullOrEmpty(key)) return;
+    if (typeof value === 'number' && !Number.isFinite(value)) {
+      this.config.logger.w(`[ModuleUserProfile] ${modName} for '${key}', the value is not a finite number, ignored`);
+      return;
+    }
     if (!ListingFilters.applyUserPropertyFilter(key, this.config.serverConfig)) {
       this.config.logger.d(`[ModuleUserProfile] addModifier, '${key}' filtered out by user-property filter, ignored`);
       return;
     }
     const truncatedKey: string = Utils.truncate(key, this.config.limits.maxKeyLength);
-    this.modifiers[truncatedKey] = new PendingModifier(modName, value);
-    this.pending = true;
-    this.applyCacheLimitToMods();
-    this.scheduleAutoSave();
-  }
-
-  private appendModifierArray(modName: string, key: string, value: string): void {
-    if (Utils.isNullOrEmpty(key)) return;
-    if (!ListingFilters.applyUserPropertyFilter(key, this.config.serverConfig)) {
-      this.config.logger.d(`[ModuleUserProfile] appendModifierArray, '${key}' filtered out by user-property filter, ignored`);
-      return;
-    }
-    const truncatedKey: string = Utils.truncate(key, this.config.limits.maxKeyLength);
     const current: PendingModifier | undefined = this.modifiers[truncatedKey];
-    if (current !== undefined && current.op === modName) {
-      (current.value as string[]).push(value);
-    } else {
-      this.modifiers[truncatedKey] = new PendingModifier(modName, [value]);
+    if (current === undefined || current.op !== modName || !combineInto(current, value)) {
+      if (current !== undefined || this.customSet[truncatedKey] !== undefined) {
+        this.settleBefore([truncatedKey]);
+      }
+      const isArray: boolean = ARRAY_MODIFIERS.indexOf(modName) !== -1;
+      this.modifiers[truncatedKey] = new PendingModifier(modName, isArray ? [value as string] : value);
     }
     this.pending = true;
     this.applyCacheLimitToMods();
@@ -303,36 +345,69 @@ export class ModuleUserProfile extends ModuleBase {
 
   /**
    * SDK Behavior Settings `upcl` enforcement: cap distinct custom keys at
-   * the server-configured `userPropertyCacheLimit`. Drops oldest
-   * insertion-order keys until size ≤ limit. ArkTS strict mode bans
-   * `delete record[key]`, so we rebuild a survivors-only Record and swap
-   * the field reference.
+   * the server-configured `userPropertyCacheLimit`, dropping the oldest.
    */
   private applyCustomCacheLimit(): void {
-    const limit: number = this.config.serverConfig.userPropertyCacheLimit;
-    const keys: string[] = Object.keys(this.customSet);
-    if (keys.length <= limit) return;
-    const dropCount: number = keys.length - limit;
-    const rebuilt: Record<string, SegmentationValue> = {};
-    for (let i = dropCount; i < keys.length; i++) {
-      rebuilt[keys[i]] = this.customSet[keys[i]];
-    }
-    this.customSet = rebuilt;
-    this.config.logger.d(`[ModuleUserProfile] applyCustomCacheLimit, dropped ${dropCount} oldest key(s) to fit upcl=${limit}`);
+    this.customSet = this.keepNewest(this.customSet, 'applyCustomCacheLimit');
   }
 
   /** `upcl` enforcement for modified properties: drops the oldest ones beyond the limit. */
   private applyCacheLimitToMods(): void {
-    const limit: number = this.config.serverConfig.userPropertyCacheLimit;
-    const keys: string[] = Object.keys(this.modifiers);
-    if (keys.length <= limit) return;
-    const dropCount: number = keys.length - limit;
-    const rebuilt: Record<string, PendingModifier> = {};
-    for (let i = dropCount; i < keys.length; i++) {
-      rebuilt[keys[i]] = this.modifiers[keys[i]];
-    }
-    this.modifiers = rebuilt;
-    this.config.logger.d(`[ModuleUserProfile] applyCacheLimitToMods, dropped ${dropCount} oldest key(s) to fit upcl=${limit}`);
+    this.modifiers = this.keepNewest(this.modifiers, 'applyCacheLimitToMods');
   }
 
+  /**
+   * The newest `userPropertyCacheLimit` entries of `record`, in insertion
+   * order. ArkTS strict mode bans `delete record[key]`, so survivors go into
+   * a new Record.
+   */
+  private keepNewest<T>(record: Record<string, T>, caller: string): Record<string, T> {
+    const limit: number = this.config.serverConfig.userPropertyCacheLimit;
+    const keys: string[] = Object.keys(record);
+    if (keys.length <= limit) return record;
+    const dropCount: number = keys.length - limit;
+    const rebuilt: Record<string, T> = {};
+    for (let i = dropCount; i < keys.length; i++) {
+      rebuilt[keys[i]] = record[keys[i]];
+    }
+    this.config.logger.d(`[ModuleUserProfile] ${caller}, dropped ${dropCount} oldest key(s) to fit upcl=${limit}`);
+    return rebuilt;
+  }
+
+}
+
+/**
+ * Combines `value` into a pending modifier of the same operator, as the SDK
+ * development guide defines. Returns false, leaving it unchanged, when the
+ * combined number would not be finite or would exceed MAX_COMBINED_NUMBER.
+ */
+function combineInto(pending: PendingModifier, value: number | string): boolean {
+  if (Array.isArray(pending.value)) {
+    (pending.value as string[]).push(value as string);
+    return true;
+  }
+  if (pending.op === '$setOnce') return true;
+  const current: number = pending.value as number;
+  const next: number = value as number;
+  let combined: number;
+  switch (pending.op) {
+    case '$inc': combined = current + next; break;
+    case '$mul': combined = current * next; break;
+    case '$max': combined = Math.max(current, next); break;
+    case '$min': combined = Math.min(current, next); break;
+    default: return false;
+  }
+  if (!Number.isFinite(combined) || Math.abs(combined) > MAX_COMBINED_NUMBER) return false;
+  pending.value = combined;
+  return true;
+}
+
+/** A copy of `record` without `keys`; strict ArkTS has no `delete`. */
+function withoutKeys<T>(record: Record<string, T>, keys: string[]): Record<string, T> {
+  const kept: Record<string, T> = {};
+  const recordKeys: string[] = Object.keys(record);
+  for (let i = 0; i < recordKeys.length; i++) {
+    if (keys.indexOf(recordKeys[i]) === -1) kept[recordKeys[i]] = record[recordKeys[i]];
+  }
+  return kept;
 }
