@@ -30,6 +30,16 @@
 * Mitigated an issue where remote config could be downloaded, and A/B test requests sent, while requests queued under the placeholder device ID were still waiting to be sent.
 * Mitigated an issue where an event could be sent with a negative duration, for example a timed event ended right after it started. A negative duration is now sent as 0.
 * Mitigated an issue where calling "Countly.initShared" or "Countly.createInstance" again ignored the new config without a warning.
+* Mitigated an issue where user property modifiers ("increment", "incrementBy", "multiply", "saveMax", "saveMin", "setOnce", "push", "pushUnique" and "pull") did not change the property. They are now sent under the property they modify.
+* Mitigated an issue where repeating a user property modifier on a property before a save kept only the last value. Increments now add up, multiplications multiply, "saveMax" keeps the highest value, "saveMin" the lowest, "setOnce" the first, and "push", "pushUnique" and "pull" collect every value in call order. A different change to a property with a pending change saves the pending changes first, and a modifier value that is not a finite number is ignored with a warning.
+* Mitigated an issue where events the app did not wait for, and events recorded while others were being stored, were sent after user properties changed later, and after "changeWithoutMerge" under the new device ID.
+* Mitigated an issue where user properties set without the "users" consent were sent once the consent was given, after a device ID change also for the next user.
+* Mitigated an issue where a user property changed right after "save()" or right after an event could be sent with the changes before it.
+* Mitigated an issue where a user property with an empty name, or a value the server can not use, such as a number with more than 16 digits for "incrementBy", made the server lose the other changes sent with it. Such calls are now ignored with a warning.
+* Mitigated an issue where the user properties given in the config were sent only with the next event, session or save.
+* Mitigated an issue where "countly.stop()" lost user property changes that were not saved yet, events the app did not wait for, and events recorded while others were being stored.
+* Mitigated an issue where "countly.halt()" could still send waiting data, or store it again after the wipe, so that the next start sent it.
+* Mitigated an issue where events collected in unknown consent mode could be sent after all consents were refused.
 
 ## 26.1.0
 

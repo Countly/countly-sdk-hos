@@ -30,7 +30,7 @@ function sbsFetches(network: FakeNetwork): RecordedCall[] {
 
 /**
  * Pull the URL-encoded `user_details` JSON out of a recorded request body.
- * The wire shape is `{ <predefinedKey>: value, ..., custom: { <k>: v, ..., $inc: { ... } } }`,
+ * The wire shape is `{ <predefinedKey>: value, ..., custom: { <k>: v, ..., <k>: { $inc: n } } }`,
  * so callers can introspect both the predefined bag and the custom + modifier
  * sub-tree from a single parse.
  */
@@ -44,45 +44,37 @@ function parseUserDetails(data: string): Record<string, Object> {
   return JSON.parse(decodeURIComponent(tail)) as Record<string, Object>;
 }
 
+/** True when a `custom` entry holds a modifier (`{ "$inc": 5 }`) rather than a plain value. */
+function isModifierEntry(value: Object): boolean {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const keys: string[] = Object.keys(value as Record<string, Object>);
+  return keys.length === 1 && keys[0].startsWith('$');
+}
+
 /**
- * Count the custom (non-modifier) keys under user_details.custom, i.e. keys
- * that don't start with `$`. Mirrors what `ModuleUserProfile.customSet` would
- * have held just before the flush, which is the only externally observable
- * proxy for the upcl-bounded custom cache size.
+ * Count the custom properties under user_details.custom that carry a plain
+ * value, the externally observable size of the upcl-bounded custom cache.
  */
 function countCustomPropsOnWire(data: string): number {
+  return countCustomEntries(data, false);
+}
+
+/** Count the custom properties under user_details.custom that carry a modifier. */
+function countModifierPropsOnWire(data: string): number {
+  return countCustomEntries(data, true);
+}
+
+/** Count the custom properties that do, or do not, carry a modifier. */
+function countCustomEntries(data: string, modifiers: boolean): number {
   const ud: Record<string, Object> = parseUserDetails(data);
   const custom: Record<string, Object> | undefined = ud['custom'] as Record<string, Object> | undefined;
   if (!custom) return 0;
   const keys: string[] = Object.keys(custom);
   let n: number = 0;
   for (let i = 0; i < keys.length; i++) {
-    if (!keys[i].startsWith('$')) n++;
+    if (isModifierEntry(custom[keys[i]]) === modifiers) n++;
   }
   return n;
-}
-
-/**
- * Count distinct modifier-target keys across all `$op` buckets under
- * user_details.custom. Matches the "distinct keys across the union of ops"
- * semantics that `ModuleUserProfile.applyCacheLimitToMods` enforces, same
- * key in two ops still counts as 1.
- */
-function countModifierPropsOnWire(data: string): number {
-  const ud: Record<string, Object> = parseUserDetails(data);
-  const custom: Record<string, Object> | undefined = ud['custom'] as Record<string, Object> | undefined;
-  if (!custom) return 0;
-  const opKeys: string[] = Object.keys(custom);
-  const seen: string[] = [];
-  for (let i = 0; i < opKeys.length; i++) {
-    if (!opKeys[i].startsWith('$')) continue;
-    const inner: Record<string, Object> = custom[opKeys[i]] as Record<string, Object>;
-    const innerKeys: string[] = Object.keys(inner);
-    for (let j = 0; j < innerKeys.length; j++) {
-      if (seen.indexOf(innerKeys[j]) === -1) seen.push(innerKeys[j]);
-    }
-  }
-  return seen.length;
 }
 
 /**
@@ -916,7 +908,7 @@ export default function configurationTest() {
       const decoded: string = decodeURIComponent(calls[calls.length - 1].data);
       expect(decoded.indexOf('blocked_prop') === -1).assertTrue();
       expect(decoded.indexOf('allowed_prop') !== -1).assertTrue();
-      expect(decoded.indexOf('%24inc') !== -1 || decoded.indexOf('$inc') !== -1).assertTrue();
+      expect(decoded.indexOf('"allowed_prop":{"$inc":5}') !== -1).assertTrue();
     });
 
     // ============================================================

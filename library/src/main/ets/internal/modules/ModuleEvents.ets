@@ -68,6 +68,9 @@ export class ModuleEvents extends ModuleBase {
   /** Back-pointer so events can get current/previous view IDs from Views module. */
   private viewIdProvider: () => ViewIds = (): ViewIds => new ViewIds('', '');
 
+  /** Saves the pending user profile changes, then runs what it was given. Wired to `ModuleUserProfile.runAfterSave`. */
+  private userProfileSaver: (record: () => void) => Promise<void> = async (record: () => void): Promise<void> => { record(); };
+
   /** Foreground/background tracking toggle, when set, cly_v is added to segmentation. */
   private visibilityTracking: boolean = false;
   private previousNameRecording: boolean = false;
@@ -83,6 +86,11 @@ export class ModuleEvents extends ModuleBase {
 
   public setViewIdProvider(cb: () => ViewIds): void {
     this.viewIdProvider = cb;
+  }
+
+  /** Sets how an event gets its place behind the user profile changes made before it. */
+  public setUserProfileSaver(cb: (record: () => void) => Promise<void>): void {
+    this.userProfileSaver = cb;
   }
 
   public enableVisibilityTracking(): void { this.visibilityTracking = true; }
@@ -253,44 +261,44 @@ export class ModuleEvents extends ModuleBase {
       }
     }
 
-    // Before recording, save pending user profile changes so ordering is right.
-    await this.core.saveUserProfileIfPending();
+    // Pending user profile changes are saved first, so the server stores the event with the values set before it.
+    await this.userProfileSaver((): void => {
+      const id: string = forcedEventId !== undefined ? forcedEventId : this.config.clock.generateEventId();
+      const viewIds: ViewIds = this.viewIdProvider();
+      const cvid: string = key === '[CLY]_view' ? '' : viewIds.currentViewId;
+      const pvid: string = key === '[CLY]_view' ? viewIds.previousViewId : '';
+      const peid: string = (isInternal || IMMEDIATE_FLUSH_KEYS.indexOf(key) !== -1) ? '' : this.lastEventId;
 
-    const id: string = forcedEventId !== undefined ? forcedEventId : this.config.clock.generateEventId();
-    const viewIds: ViewIds = this.viewIdProvider();
-    const cvid: string = key === '[CLY]_view' ? '' : viewIds.currentViewId;
-    const pvid: string = key === '[CLY]_view' ? viewIds.previousViewId : '';
-    const peid: string = (isInternal || IMMEDIATE_FLUSH_KEYS.indexOf(key) !== -1) ? '' : this.lastEventId;
+      const event: QueuedEvent = {
+        key: finalKey,
+        count: count,
+        sum: sum,
+        dur: dur,
+        segmentation: finalSeg,
+        timestamp: ts,
+        hour: Utils.hourOf(ts),
+        dow: Utils.dayOfWeek(ts),
+        id: id,
+        pvid: pvid,
+        cvid: cvid,
+        peid: peid
+      };
+      this.eventQueue.push(event);
 
-    const event: QueuedEvent = {
-      key: finalKey,
-      count: count,
-      sum: sum,
-      dur: dur,
-      segmentation: finalSeg,
-      timestamp: ts,
-      hour: Utils.hourOf(ts),
-      dow: Utils.dayOfWeek(ts),
-      id: id,
-      pvid: pvid,
-      cvid: cvid,
-      peid: peid
-    };
-    this.eventQueue.push(event);
+      if (!isInternal) {
+        this.lastEventId = id;
+        this.lastEventName = finalKey;
+      }
 
-    if (!isInternal) {
-      this.lastEventId = id;
-      this.lastEventName = finalKey;
-    }
-
-    // Public API call trace, INFO per dev guide §Log Levels ("Info: public
-    // method calls"). Lets integrators confirm "yes, the event made it to the
-    // event queue" without lowering minLevel to DEBUG/VERBOSE.
-    // Includes count/sum/dur plus the segmentation JSON so duplicate-event
-    // investigations can tell two adjacent recordEvent calls apart (e.g.
-    // auto-view start vs. auto-view stop on a transition) at a glance.
-    const segJson: string = segmentation !== null ? JSON.stringify(segmentation) : '{}';
-    this.config.logger.i(`[ModuleEvents] recordEvent, queued key='${finalKey}' count=${count} sum=${sum} dur=${dur} segmentation=${segJson} viewId=${forcedEventId ?? '-'} queueSize=${this.eventQueue.length}`);
+      // Public API call trace, INFO per dev guide §Log Levels ("Info: public
+      // method calls"). Lets integrators confirm "yes, the event made it to the
+      // event queue" without lowering minLevel to DEBUG/VERBOSE.
+      // Includes count/sum/dur plus the segmentation JSON so duplicate-event
+      // investigations can tell two adjacent recordEvent calls apart (e.g.
+      // auto-view start vs. auto-view stop on a transition) at a glance.
+      const segJson: string = segmentation !== null ? JSON.stringify(segmentation) : '{}';
+      this.config.logger.i(`[ModuleEvents] recordEvent, queued key='${finalKey}' count=${count} sum=${sum} dur=${dur} segmentation=${segJson} viewId=${forcedEventId ?? '-'} queueSize=${this.eventQueue.length}`);
+    });
 
     // Immediate-flush internal events.
     if (IMMEDIATE_FLUSH_KEYS.indexOf(key) !== -1) {
@@ -362,8 +370,13 @@ export class ModuleEvents extends ModuleBase {
   /** True when the in-memory event queue has at least one buffered event. */
   public hasPendingEvents(): boolean { return this.eventQueue.length > 0; }
 
-  public async flushEventQueue(): Promise<void> {
-    if (this.eventQueue.length === 0) return;
+  /**
+   * Moves one batch of events into a request. Returns whether it was stored:
+   * false when there is no event, when another flush is running and when the
+   * request queue refused the batch.
+   */
+  public async flushEventQueue(): Promise<boolean> {
+    if (this.eventQueue.length === 0) return false;
     if (this.flushInProgress) {
       // A concurrent flush is mid-await on `requestQueue.enqueue`; the
       // splice that would remove the in-flight batch hasn't run yet, so
@@ -371,7 +384,7 @@ export class ModuleEvents extends ModuleBase {
       // the next flush trigger (next recordEvent threshold, next
       // endSession/onEnterBackground) pick up anything that's accumulated.
       this.config.logger.d(`[ModuleEvents] flushEventQueue, skipped (concurrent flush in progress, queueSize=${this.eventQueue.length})`);
-      return;
+      return false;
     }
     this.flushInProgress = true;
     let settle: () => void = (): void => { /* replaced by the resolver below */ };
@@ -380,8 +393,9 @@ export class ModuleEvents extends ModuleBase {
       // Snapshot without mutating so an enqueue failure doesn't silently lose
       // events. Only after enqueue resolves do we drop them from the in-memory
       // queue. If enqueue throws, the events stay queued for the next trigger.
-      const count: number = Math.min(this.eventQueue.length, this.config.eventQueueThreshold);
-      const batch: QueuedEvent[] = this.eventQueue.slice(0, count);
+      const events: QueuedEvent[] = this.eventQueue;
+      const count: number = Math.min(events.length, this.config.eventQueueThreshold);
+      const batch: QueuedEvent[] = events.slice(0, count);
       const payload: Record<string, Object>[] = batch.map((e: QueuedEvent) => ModuleEvents.serializeEvent(e));
       const params: Record<string, string> = this.core.requestBuilder.baseParams();
       params['events'] = JSON.stringify(payload);
@@ -394,12 +408,14 @@ export class ModuleEvents extends ModuleBase {
         await this.core.requestQueue.enqueue(body);
       } catch (err) {
         this.config.logger.e(`[ModuleEvents] flushEventQueue, enqueue rejected: ${err}, events remain in memory queue`);
-        return;
+        return false;
       }
       // Successful enqueue, drop the batch. Splice on length not on identity
       // because internal events (e.g. NPS) could have been pushed during the
-      // await and we want the batched-out ones, not the newcomers.
-      this.eventQueue.splice(0, count);
+      // await and we want the batched-out ones, not the newcomers. The queue
+      // can also be replaced during the await, see `clearEventQueue`.
+      events.splice(0, count);
+      return true;
     } finally {
       this.flushInProgress = false;
       settle();
@@ -409,17 +425,16 @@ export class ModuleEvents extends ModuleBase {
   /**
    * Moves every buffered event into requests. A flush that is already running
    * is waited for instead of skipped, and the queue is flushed batch by batch
-   * until it is empty or a batch cannot be enqueued.
+   * until it is empty, events that arrive meanwhile included, or a batch
+   * cannot be enqueued.
    */
   public async flushAllEvents(): Promise<void> {
     while (this.eventQueue.length > 0) {
       if (this.flushInProgress) {
         await this.flushDone;
-        continue;
+      } else if (!await this.flushEventQueue()) {
+        return;
       }
-      const before: number = this.eventQueue.length;
-      await this.flushEventQueue();
-      if (this.eventQueue.length >= before) return;
     }
   }
 
@@ -431,7 +446,7 @@ export class ModuleEvents extends ModuleBase {
   }
 
   public override async onHalt(): Promise<void> {
-    await this.flushEventQueue();
+    await this.flushAllEvents();
   }
 
   /**

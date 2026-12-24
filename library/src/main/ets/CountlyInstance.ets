@@ -287,6 +287,7 @@ export class CountlyInstance implements SdkCore {
     if (this.config.experimentalPreviousNameRecording) this.eventsModule.enablePreviousNameRecording();
     this.viewsModule = new ModuleViews(this.config, this, this.eventsModule);
     this.eventsModule.setViewIdProvider((): ViewIds => this.viewsModule.getIds());
+    this.eventsModule.setUserProfileSaver((record: () => void): Promise<void> => this.userProfileModule.runAfterSave(record));
 
     this.sessionsModule = new ModuleSessions(this.config, this);
     this.sessionsModule.setFirstViewFlagHost(this.viewsModule.getFirstViewFlagHost());
@@ -606,9 +607,7 @@ export class CountlyInstance implements SdkCore {
   // SdkCore.ets).
 
   public async saveUserProfileIfPending(): Promise<void> {
-    if (this.userProfileModule.hasPendingChanges()) {
-      await this.userProfileModule.save();
-    }
+    await this.userProfileModule.saveIfPending();
   }
 
   public async saveHealthCheckState(): Promise<void> {
@@ -616,7 +615,7 @@ export class CountlyInstance implements SdkCore {
   }
 
   public async flushEvents(): Promise<void> {
-    await this.eventsModule.flushEventQueue();
+    await this.eventsModule.flushAllEvents();
   }
 
   public hasPendingEvents(): boolean {
@@ -878,7 +877,10 @@ export class CountlyInstance implements SdkCore {
     // granted" state, so it must not see the cleanup either. The
     // coalesced revocation snapshot timer scheduled above is NOT touched
     // by queue.clear(), it stays pending and is flushed explicitly next.
-    this.config.logger.i('removeConsentAll, clearing buffered request queue');
+    this.config.logger.i('removeConsentAll, clearing buffered events and request queue');
+    // An event can still wait for a user profile save; it has to be in the queue to be erased with it.
+    await this.saveUserProfileIfPending();
+    this.eventsModule.clearEventQueue();
     await this.requestQueue.clear();
     this.config.logger.i('removeConsentAll, buffered queue cleared');
     // Ship the revocation snapshot. This is the ONLY wire request the
@@ -943,9 +945,10 @@ export class CountlyInstance implements SdkCore {
     // running. After this call, lifecycle is integrator-driven only.
     try { this.lifecycleObserver.deregister(); }
     catch (e) { this.config.logger.e(`stop, lifecycleObserver deregister rejected: ${e}`); }
-    // Await in order so pending events land first, then session end, then
-    // final crash flush. Any rejection is caught so shutdown still proceeds.
+    // Await in order so pending events land first, then user properties, session
+    // end and final crash flush. Any rejection is caught so shutdown still proceeds.
     try { await this.eventsModule.onHalt(); } catch (e) { this.config.logger.e(`stop, events onHalt rejected: ${e}`); }
+    try { await this.userProfileModule.onHalt(); } catch (e) { this.config.logger.e(`stop, userProfile onHalt rejected: ${e}`); }
     try { await this.sessionsModule.onHalt(); } catch (e) { this.config.logger.e(`stop, sessions onHalt rejected: ${e}`); }
     try { await this.crashesModule.onHalt(); } catch (e) { this.config.logger.e(`stop, crashes onHalt rejected: ${e}`); }
     try { await this.contentModule.onHalt(); } catch (e) { this.config.logger.e(`stop, content onHalt rejected: ${e}`); }
@@ -985,13 +988,14 @@ export class CountlyInstance implements SdkCore {
    * slate: a new device ID is generated, no buffered traffic, no stale
    * config. Use this for "user data deletion" flows.
    *
-   * `stop()` runs first so module drains write their final state to disk
-   * before the wipe, but since the entire backing preferences file is
-   * cleared, the drained state is overwritten. The drain order doesn't
-   * affect what the next init sees; the wipe is exhaustive.
+   * Nothing that waits is sent or kept: the request queue is discarded before
+   * `stop()` lets the modules drain into it. A request on its way finishes,
+   * its answer changes nothing.
    */
   public async halt(): Promise<void> {
+    const discarded: Promise<void> = this.requestQueue.discard();
     await this.stop();
+    await discarded;
     if (this.config.storage) {
       const ok: boolean = await this.config.storage.clear();
       if (!ok) {

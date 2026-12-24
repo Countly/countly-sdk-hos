@@ -367,6 +367,47 @@ export default function requestQueueTest() {
       expect(h.network.calls.length >= callsBefore).assertTrue();
     });
 
+    it('halt_waitingDataIsNeitherSentNorKept', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.sessions.enableManualControl(); });
+      await h.instance.sessions.beginSession();
+      await flushTick(60);
+      const callsBefore: number = h.network.calls.length;
+      h.storage.queueWriteDelayMs = 5;
+      await h.instance.events.recordEvent('e1');
+      h.instance.userProfile.setProperty('email', 'jane@example.com');
+      await h.instance.halt();
+      await flushTick(100);
+      expect(h.network.calls.length).assertEqual(callsBefore);
+      expect(h.storage.size()).assertEqual(0);
+    });
+
+    it('halt_answerOfARequestOnItsWay_storesNothing', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.sessions.enableManualControl(); });
+      await flushTick(60);
+      h.network.holdNext('foo=first');
+      await h.instance.requestQueue.enqueue(`timestamp=${Date.now()}&foo=first`);
+      await flushTick(20);
+      await h.instance.requestQueue.enqueue(`timestamp=${Date.now()}&foo=second`);
+      await h.instance.halt();
+      h.network.releaseHeld();
+      await flushTick(60);
+      expect(h.storage.size()).assertEqual(0);
+      expect(h.network.findCallsWithParam('foo=second').length).assertEqual(0);
+    });
+
+    it('halt_queueThatIsStillBeingStored_isWipedToo', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.sessions.enableManualControl(); });
+      await flushTick(60);
+      h.instance.requestQueue.pause();
+      h.storage.queueWriteDelayMs = 40;
+      const stored: Promise<void> = h.instance.requestQueue.enqueue(`timestamp=${Date.now()}&foo=slow`);
+      await flushTick(5);
+      await h.instance.halt();
+      await stored;
+      await flushTick(60);
+      expect(h.storage.size()).assertEqual(0);
+    });
+
     // -----------------------------------------------------------------------
     // recordMetrics + offline mode idempotency
     // -----------------------------------------------------------------------

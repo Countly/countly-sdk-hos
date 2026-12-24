@@ -1,7 +1,8 @@
 import { afterEach, describe, it, expect } from '@ohos/hypium';
-import { buildHarness, flushTick, Harness, TestableCountlyConfig, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder } from './TestHelpers';
-import { SegmentationMap } from '../../../main/ets/types/Types';
+import { buildHarness, flushTick, Harness, TestableCountlyConfig, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder, parseQueryParams } from './TestHelpers';
+import { LogLevel, SegmentationMap } from '../../../main/ets/types/Types';
 import { CountlyConfig } from '../../../main/ets/CountlyConfig';
+import { RecordedCall } from './doubles/FakeNetwork';
 
 /** Parse the URL-encoded `user_details` JSON out of a recorded request body. */
 function parseUserDetails(data: string): Record<string, Object> {
@@ -12,6 +13,24 @@ function parseUserDetails(data: string): Record<string, Object> {
   const amp: number = tail.indexOf('&');
   if (amp !== -1) tail = tail.substring(0, amp);
   return JSON.parse(decodeURIComponent(tail)) as Record<string, Object>;
+}
+
+/**
+ * The value of one modifier of a custom property, read from the form the server
+ * reads: `custom: { <property>: { <modifier>: value } }`. Asserts the property
+ * holds exactly that one modifier.
+ */
+function modifierOf(custom: Record<string, Object>, property: string, modifier: string): Object {
+  const entry: Record<string, Object> = custom[property] as Record<string, Object>;
+  expect(entry !== undefined).assertTrue();
+  expect(Object.keys(entry).length).assertEqual(1);
+  expect(custom[modifier] === undefined).assertTrue();
+  return entry[modifier];
+}
+
+/** Every `user_details` the SDK sent, in send order, parsed. */
+function allUserDetails(h: Harness): Record<string, Object>[] {
+  return h.network.findCallsWithParam('user_details=').map((c: RecordedCall) => parseUserDetails(c.data));
 }
 
 // Helpers mirroring the Android private methods in scUP_UserProfileTests.java.
@@ -56,18 +75,87 @@ function scUP_sendSameData(h: Harness): void {
 function scUP_expectUserDataModifiers(ud: Record<string, Object>, expectedA: string): void {
   const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
   expect(custom['a12345'] as string).assertEqual(expectedA);
-  expect((custom['$inc'] as Record<string, Object>)['b12345'] as number).assertEqual(1);
-  expect((custom['$inc'] as Record<string, Object>)['c12345'] as number).assertEqual(10);
-  expect((custom['$mul'] as Record<string, Object>)['d12345'] as number).assertEqual(20);
-  expect((custom['$max'] as Record<string, Object>)['e12345'] as number).assertEqual(100);
-  expect((custom['$min'] as Record<string, Object>)['f12345'] as number).assertEqual(50);
-  expect((custom['$setOnce'] as Record<string, Object>)['g12345'] as string).assertEqual('200');
-  const addToSet: string[] = (custom['$addToSet'] as Record<string, Object>)['h12345'] as string[];
-  const push: string[] = (custom['$push'] as Record<string, Object>)['i12345'] as string[];
-  const pull: string[] = (custom['$pull'] as Record<string, Object>)['k12345'] as string[];
+  expect(modifierOf(custom, 'b12345', '$inc') as number).assertEqual(1);
+  expect(modifierOf(custom, 'c12345', '$inc') as number).assertEqual(10);
+  expect(modifierOf(custom, 'd12345', '$mul') as number).assertEqual(20);
+  expect(modifierOf(custom, 'e12345', '$max') as number).assertEqual(100);
+  expect(modifierOf(custom, 'f12345', '$min') as number).assertEqual(50);
+  expect(modifierOf(custom, 'g12345', '$setOnce') as string).assertEqual('200');
+  const addToSet: string[] = modifierOf(custom, 'h12345', '$addToSet') as string[];
+  const push: string[] = modifierOf(custom, 'i12345', '$push') as string[];
+  const pull: string[] = modifierOf(custom, 'k12345', '$pull') as string[];
   expect(addToSet[0]).assertEqual('morning');
   expect(push[0]).assertEqual('morning');
   expect(pull[0]).assertEqual('morning');
+}
+
+/** What an app reads from a server answer: the types promise more than the JSON holds. */
+interface ServerAnswer {
+  points: number;
+  id: string;
+}
+
+/** The requests that wait in the storage, decoded and in the order in which they will be sent. */
+async function storedRequests(h: Harness): Promise<string[]> {
+  const stored: string[] = await h.storage.loadRequestQueue();
+  return stored.map((request: string): string => decodeURIComponent(request));
+}
+
+/** The part of a sent event the order checks read. */
+interface SentEventKey {
+  key: string;
+}
+
+/** The sent events (by key) and user details, in the order in which they were sent. */
+function sentInOrder(h: Harness): string {
+  const parts: string[] = [];
+  h.network.calls.forEach((call: RecordedCall): void => {
+    const params: Record<string, string> = parseQueryParams(call.data);
+    if (params['events'] !== undefined) {
+      (JSON.parse(params['events']) as SentEventKey[]).forEach((event: SentEventKey): void => { parts.push(event.key); });
+    }
+    if (params['user_details'] !== undefined) parts.push(params['user_details']);
+  });
+  return parts.join(',');
+}
+
+/** A harness that collects the warnings of the user profile module in `warnings`. */
+async function buildHarnessWithWarnings(warnings: string[]): Promise<Harness> {
+  return buildHarness((cfg: TestableCountlyConfig) => {
+    cfg.logging.setListener((message: string, level: LogLevel): void => {
+      if (level === LogLevel.WARNING && message.indexOf('[ModuleUserProfile]') !== -1) warnings.push(message);
+    });
+  });
+}
+
+/** Changes the device ID while the first of two waiting saves is being stored. Both belong to the old user. */
+async function changeIdWhileSaving(merge: boolean): Promise<void> {
+  // Manual sessions and only this consent, so the change itself stores no request before the new ID is set.
+  const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+    cfg.sessions.enableManualControl();
+    cfg.consent.setRequiresConsent(true);
+  });
+  h.instance.consentModule.giveConsent(['users']);
+  await flushTick();
+  const oldId: string = h.instance.deviceId.getID();
+  h.storage.queueWriteDelayMs = 30;
+  const saved: Promise<void> = h.instance.userProfile.save();
+  h.instance.userProfile.increment('a');
+  h.instance.userProfile.setProperty('a', '5');
+  await flushTick(10);
+  if (merge) {
+    await h.instance.deviceId.changeWithMerge('next_user');
+  } else {
+    await h.instance.deviceId.changeWithoutMerge('next_user');
+  }
+  await saved;
+  await flushTick(200);
+  const calls: RecordedCall[] = h.network.findCallsWithParam('user_details=');
+  expect(calls.length).assertEqual(2);
+  expect(JSON.stringify(parseUserDetails(calls[0].data))).assertEqual('{"custom":{"a":{"$inc":1}}}');
+  expect(JSON.stringify(parseUserDetails(calls[1].data))).assertEqual('{"custom":{"a":"5"}}');
+  expect(parseQueryParams(calls[0].data)['device_id']).assertEqual(oldId);
+  expect(parseQueryParams(calls[1].data)['device_id']).assertEqual(oldId);
 }
 
 export default function userProfileTest() {
@@ -104,9 +192,26 @@ export default function userProfileTest() {
       h.instance.userProfile.saveMin('worst', 1);
       await h.instance.userProfile.save();
       await flushTick(60);
-      const call = h.network.findCallsWithParam('user_details=')[0];
-      expect(call !== undefined).assertTrue();
-      expect(call.data.indexOf('%24inc') !== -1 || call.data.indexOf('$inc') !== -1).assertTrue();
+      const calls = h.network.findCallsWithParam('user_details=');
+      expect(calls.length).assertEqual(1);
+      const custom: Record<string, Object> = parseUserDetails(calls[0].data)['custom'] as Record<string, Object>;
+      expect(modifierOf(custom, 'counter', '$inc') as number).assertEqual(1);
+      expect(modifierOf(custom, 'points', '$inc') as number).assertEqual(5);
+      expect(modifierOf(custom, 'score', '$mul') as number).assertEqual(2);
+      expect(modifierOf(custom, 'best', '$max') as number).assertEqual(100);
+      expect(modifierOf(custom, 'worst', '$min') as number).assertEqual(1);
+      expect(Object.keys(custom).length).assertEqual(5);
+    });
+
+    it('modifiers_sentUnderTheirProperty_exactWireText', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.incrementBy('visits', 5);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const calls = h.network.findCallsWithParam('user_details=');
+      expect(calls.length).assertEqual(1);
+      const decoded: string = decodeURIComponent(calls[0].data);
+      expect(decoded.indexOf('user_details={"custom":{"visits":{"$inc":5}}}') !== -1).assertTrue();
     });
 
     it('modifiers_pushAccumulates', 0, async () => {
@@ -318,12 +423,9 @@ export default function userProfileTest() {
 
       const ud: Record<string, Object> = parseUserDetails(h.network.findCallsWithParam('user_details=')[0].data);
       const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
-      const inc: Record<string, Object> = custom['$inc'] as Record<string, Object>;
-      const mul: Record<string, Object> = custom['$mul'] as Record<string, Object>;
-      const addToSet: Record<string, Object> = custom['$addToSet'] as Record<string, Object>;
-      expect(inc['key_inc'] as number).assertEqual(1);
-      expect(mul['key_mul'] as number).assertEqual(2);
-      const set: string[] = addToSet['key_set'] as string[];
+      expect(modifierOf(custom, 'key_inc', '$inc') as number).assertEqual(1);
+      expect(modifierOf(custom, 'key_mul', '$mul') as number).assertEqual(2);
+      const set: string[] = modifierOf(custom, 'key_set', '$addToSet') as string[];
       expect(set.length).assertEqual(2);
       expect(set[0]).assertEqual('test1');
       expect(set[1]).assertEqual('test2');
@@ -417,12 +519,9 @@ export default function userProfileTest() {
 
       const ud: Record<string, Object> = parseUserDetails(h.network.findCallsWithParam('user_details=')[0].data);
       const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
-      const inc: Record<string, Object> = custom['$inc'] as Record<string, Object>;
-      const mul: Record<string, Object> = custom['$mul'] as Record<string, Object>;
-      const push: Record<string, Object> = custom['$push'] as Record<string, Object>;
-      expect(inc['key_inc_wi'] as number).assertEqual(1);
-      expect(mul['key_mul_wi'] as number).assertEqual(2);
-      const arr: string[] = push['key_push_r'] as string[];
+      expect(modifierOf(custom, 'key_inc_wi', '$inc') as number).assertEqual(1);
+      expect(modifierOf(custom, 'key_mul_wi', '$mul') as number).assertEqual(2);
+      const arr: string[] = modifierOf(custom, 'key_push_r', '$push') as string[];
       expect(arr.length).assertEqual(2);
       expect(arr[0]).assertEqual('test1');
       expect(arr[1]).assertEqual('test3');
@@ -582,6 +681,68 @@ export default function userProfileTest() {
       expect(custom['level'] as number).assertEqual(5);
     });
 
+    it('initialUserProperties_sentWithoutASessionOrEvent', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        const upInit: SegmentationMap = { 'name': 'InitName', 'level': 5 };
+        cfg.userProfile.setProperties(upInit);
+        cfg.sessions.enableManualControl();
+      });
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"name":"InitName","custom":{"level":5}}]');
+    });
+
+    it('unknownConsentMode_changesWaitForTheAnswer_sentWhenAllIsGiven', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.consent.enableUnknownConsentMode(); });
+      h.instance.userProfile.setProperty('plan', 'pro');
+      h.instance.userProfile.increment('visits');
+      await h.instance.userProfile.save();
+      h.instance.userProfile.setProperty('level', 3);
+      await flushTick(60);
+      expect(allUserDetails(h).length).assertEqual(0);
+      h.instance.consent.giveConsentAll();
+      await flushTick(200);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"pro","visits":{"$inc":1}}},{"custom":{"level":3}}]');
+    });
+
+    it('unknownConsentMode_changesWaitForTheAnswer_droppedWhenAllIsRefused', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.consent.enableUnknownConsentMode(); });
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      h.instance.userProfile.setProperty('level', 3);
+      h.instance.consent.removeConsentAll();
+      await flushTick(200);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(allUserDetails(h).length).assertEqual(0);
+    });
+
+    it('stop_waitingChangesAreQueuedBeforeTheSessionEnds', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sessions.enableManualControl(); });
+      await h.instance.sessions.beginSession();
+      await flushTick(60);
+      h.instance.requestQueue.pause();
+      await h.instance.events.recordEvent('e1');
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.stop();
+      const stored: string[] = await storedRequests(h);
+      expect(stored.length).assertEqual(3);
+      expect(stored[0].indexOf('"key":"e1"') !== -1).assertTrue();
+      expect(stored[1].indexOf('user_details={"custom":{"plan":"pro"}}') !== -1).assertTrue();
+      expect(stored[2].indexOf('end_session=1') !== -1).assertTrue();
+    });
+
+    it('stop_withoutASession_waitingChangesAreQueued', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sessions.enableManualControl(); });
+      h.instance.requestQueue.pause();
+      h.instance.userProfile.increment('visits');
+      await h.instance.stop();
+      const stored: string[] = await storedRequests(h);
+      expect(stored.length).assertEqual(1);
+      expect(stored[0].indexOf('user_details={"custom":{"visits":{"$inc":1}}}') !== -1).assertTrue();
+    });
+
     // --- Ported from scUP_UserProfileTests.java (scenario tests) ---
 
     /**
@@ -670,15 +831,15 @@ export default function userProfileTest() {
       const ud: Record<string, Object> = parseUserDetails(h.network.findCallsWithParam('user_details=')[0].data);
       const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
       expect(custom['a12345'] as string).assertEqual('My Property');
-      expect((custom['$inc'] as Record<string, Object>)['b12345'] as number).assertEqual(1);
-      expect((custom['$inc'] as Record<string, Object>)['c12345'] as number).assertEqual(10);
-      expect((custom['$mul'] as Record<string, Object>)['d12345'] as number).assertEqual(20);
-      expect((custom['$max'] as Record<string, Object>)['e12345'] as number).assertEqual(100);
-      expect((custom['$min'] as Record<string, Object>)['f12345'] as number).assertEqual(50);
-      expect((custom['$setOnce'] as Record<string, Object>)['g12345'] as string).assertEqual('200');
-      const addToSet: string[] = (custom['$addToSet'] as Record<string, Object>)['h12345'] as string[];
-      const push: string[] = (custom['$push'] as Record<string, Object>)['i12345'] as string[];
-      const pull: string[] = (custom['$pull'] as Record<string, Object>)['k12345'] as string[];
+      expect(modifierOf(custom, 'b12345', '$inc') as number).assertEqual(1);
+      expect(modifierOf(custom, 'c12345', '$inc') as number).assertEqual(10);
+      expect(modifierOf(custom, 'd12345', '$mul') as number).assertEqual(20);
+      expect(modifierOf(custom, 'e12345', '$max') as number).assertEqual(100);
+      expect(modifierOf(custom, 'f12345', '$min') as number).assertEqual(50);
+      expect(modifierOf(custom, 'g12345', '$setOnce') as string).assertEqual('200');
+      const addToSet: string[] = modifierOf(custom, 'h12345', '$addToSet') as string[];
+      const push: string[] = modifierOf(custom, 'i12345', '$push') as string[];
+      const pull: string[] = modifierOf(custom, 'k12345', '$pull') as string[];
       expect(addToSet[0]).assertEqual('morning');
       expect(push[0]).assertEqual('morning');
       expect(pull[0]).assertEqual('morning');
@@ -728,15 +889,15 @@ export default function userProfileTest() {
     const expectUserDataModifiers = (ud: Record<string, Object>, expectedA: string): void => {
       const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
       expect(custom['a12345'] as string).assertEqual(expectedA);
-      expect((custom['$inc'] as Record<string, Object>)['b12345'] as number).assertEqual(1);
-      expect((custom['$inc'] as Record<string, Object>)['c12345'] as number).assertEqual(10);
-      expect((custom['$mul'] as Record<string, Object>)['d12345'] as number).assertEqual(20);
-      expect((custom['$max'] as Record<string, Object>)['e12345'] as number).assertEqual(100);
-      expect((custom['$min'] as Record<string, Object>)['f12345'] as number).assertEqual(50);
-      expect((custom['$setOnce'] as Record<string, Object>)['g12345'] as string).assertEqual('200');
-      const addToSet: string[] = (custom['$addToSet'] as Record<string, Object>)['h12345'] as string[];
-      const push: string[] = (custom['$push'] as Record<string, Object>)['i12345'] as string[];
-      const pull: string[] = (custom['$pull'] as Record<string, Object>)['k12345'] as string[];
+      expect(modifierOf(custom, 'b12345', '$inc') as number).assertEqual(1);
+      expect(modifierOf(custom, 'c12345', '$inc') as number).assertEqual(10);
+      expect(modifierOf(custom, 'd12345', '$mul') as number).assertEqual(20);
+      expect(modifierOf(custom, 'e12345', '$max') as number).assertEqual(100);
+      expect(modifierOf(custom, 'f12345', '$min') as number).assertEqual(50);
+      expect(modifierOf(custom, 'g12345', '$setOnce') as string).assertEqual('200');
+      const addToSet: string[] = modifierOf(custom, 'h12345', '$addToSet') as string[];
+      const push: string[] = modifierOf(custom, 'i12345', '$push') as string[];
+      const pull: string[] = modifierOf(custom, 'k12345', '$pull') as string[];
       expect(addToSet[0]).assertEqual('morning');
       expect(push[0]).assertEqual('morning');
       expect(pull[0]).assertEqual('morning');
@@ -1533,6 +1694,579 @@ export default function userProfileTest() {
       const upCalls = h.network.findCallsWithParam('user_details=');
       expect(upCalls.length).assertEqual(1);
       expect(parseUserDetails(upCalls[0].data)['name'] as string).assertEqual('Once');
+    });
+
+    // --- Combining changes before a save (SDK development guide, User Profiles) ---
+
+    it('combine_incrementsAddUp_wholeNumbersStayWhole', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.incrementBy('visits', 5);
+      h.instance.userProfile.incrementBy('visits', 3);
+      h.instance.userProfile.increment('visits');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const calls = h.network.findCallsWithParam('user_details=');
+      expect(calls.length).assertEqual(1);
+      expect(decodeURIComponent(calls[0].data).indexOf('user_details={"custom":{"visits":{"$inc":9}}}') !== -1).assertTrue();
+    });
+
+    it('combine_incrementsOfFractions_addUp', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.incrementBy('balance', 1.5);
+      h.instance.userProfile.incrementBy('balance', -0.25);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(1);
+      expect(modifierOf(uds[0]['custom'] as Record<string, Object>, 'balance', '$inc') as number).assertEqual(1.25);
+    });
+
+    it('combine_multiplicationsMultiply', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.multiply('score', 2);
+      h.instance.userProfile.multiply('score', 3);
+      h.instance.userProfile.multiply('score', -1);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(1);
+      expect(modifierOf(uds[0]['custom'] as Record<string, Object>, 'score', '$mul') as number).assertEqual(-6);
+    });
+
+    it('combine_saveMaxKeepsHighest_saveMinKeepsLowest', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.saveMax('best', 5);
+      h.instance.userProfile.saveMax('best', 3);
+      h.instance.userProfile.saveMax('best', 4);
+      h.instance.userProfile.saveMin('worst', 5);
+      h.instance.userProfile.saveMin('worst', 3);
+      h.instance.userProfile.saveMin('worst', 4);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(1);
+      const custom: Record<string, Object> = uds[0]['custom'] as Record<string, Object>;
+      expect(modifierOf(custom, 'best', '$max') as number).assertEqual(5);
+      expect(modifierOf(custom, 'worst', '$min') as number).assertEqual(3);
+    });
+
+    it('combine_setOnceKeepsFirstValue', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.setOnce('first_seen', 'monday');
+      h.instance.userProfile.setOnce('first_seen', 'tuesday');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(1);
+      expect(modifierOf(uds[0]['custom'] as Record<string, Object>, 'first_seen', '$setOnce') as string).assertEqual('monday');
+    });
+
+    it('combine_arrayModifiersCollectInCallOrder', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.push('a', '1');
+      h.instance.userProfile.push('a', '2');
+      h.instance.userProfile.pushUnique('b', 'x');
+      h.instance.userProfile.pushUnique('b', 'y');
+      h.instance.userProfile.pull('c', 'p');
+      h.instance.userProfile.pull('c', 'q');
+      h.instance.userProfile.push('a', '1');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(1);
+      const custom: Record<string, Object> = uds[0]['custom'] as Record<string, Object>;
+      expect(JSON.stringify(modifierOf(custom, 'a', '$push'))).assertEqual('["1","2","1"]');
+      expect(JSON.stringify(modifierOf(custom, 'b', '$addToSet'))).assertEqual('["x","y"]');
+      expect(JSON.stringify(modifierOf(custom, 'c', '$pull'))).assertEqual('["p","q"]');
+    });
+
+    it('combine_differentPropertiesStillOneRequest', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.increment('a');
+      h.instance.userProfile.multiply('b', 2);
+      h.instance.userProfile.setProperty('c', 'v');
+      h.instance.userProfile.push('d', 'x');
+      h.instance.userProfile.increment('a');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(1);
+      const custom: Record<string, Object> = uds[0]['custom'] as Record<string, Object>;
+      expect(modifierOf(custom, 'a', '$inc') as number).assertEqual(2);
+      expect(modifierOf(custom, 'b', '$mul') as number).assertEqual(2);
+      expect(custom['c'] as string).assertEqual('v');
+      expect(JSON.stringify(modifierOf(custom, 'd', '$push'))).assertEqual('["x"]');
+    });
+
+    it('combine_incrementBeyondLimit_savesPendingFirst', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.incrementBy('big', 999999999999999);
+      h.instance.userProfile.incrementBy('big', 1);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(2);
+      expect(modifierOf(uds[0]['custom'] as Record<string, Object>, 'big', '$inc') as number).assertEqual(999999999999999);
+      expect(modifierOf(uds[1]['custom'] as Record<string, Object>, 'big', '$inc') as number).assertEqual(1);
+    });
+
+    it('combine_incrementUpToLimit_staysCombined', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.incrementBy('big', -999999999999998);
+      h.instance.userProfile.incrementBy('big', -1);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(1);
+      expect(modifierOf(uds[0]['custom'] as Record<string, Object>, 'big', '$inc') as number).assertEqual(-999999999999999);
+    });
+
+    it('combine_multiplyBeyondLimit_savesPendingFirst', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.multiply('m', 100000000);
+      h.instance.userProfile.multiply('m', 100000000);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(2);
+      expect(modifierOf(uds[0]['custom'] as Record<string, Object>, 'm', '$mul') as number).assertEqual(100000000);
+      expect(modifierOf(uds[1]['custom'] as Record<string, Object>, 'm', '$mul') as number).assertEqual(100000000);
+    });
+
+    it('differentModifier_savesPendingFirst_inCallOrder', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.increment('x');
+      h.instance.userProfile.setProperty('other', 'kept');
+      h.instance.userProfile.multiply('x', 2);
+      h.instance.userProfile.increment('x');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(3);
+      const first: Record<string, Object> = uds[0]['custom'] as Record<string, Object>;
+      expect(modifierOf(first, 'x', '$inc') as number).assertEqual(1);
+      expect(first['other'] as string).assertEqual('kept');
+      expect(modifierOf(uds[1]['custom'] as Record<string, Object>, 'x', '$mul') as number).assertEqual(2);
+      expect(modifierOf(uds[2]['custom'] as Record<string, Object>, 'x', '$inc') as number).assertEqual(1);
+    });
+
+    it('plainValueAfterModifier_savesPendingFirst', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.push('x', 'a');
+      h.instance.userProfile.setProperty('x', 'plain');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(2);
+      expect(JSON.stringify(modifierOf(uds[0]['custom'] as Record<string, Object>, 'x', '$push'))).assertEqual('["a"]');
+      expect(JSON.stringify(uds[1]['custom'])).assertEqual('{"x":"plain"}');
+    });
+
+    it('modifierAfterPlainValue_savesPendingFirst', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.setProperty('x', 'plain');
+      h.instance.userProfile.setProperty('name', 'Jo');
+      h.instance.userProfile.incrementBy('x', 4);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(2);
+      expect(uds[0]['name'] as string).assertEqual('Jo');
+      expect(JSON.stringify(uds[0]['custom'])).assertEqual('{"x":"plain"}');
+      expect(uds[1]['name'] === undefined).assertTrue();
+      expect(JSON.stringify(uds[1]['custom'])).assertEqual('{"x":{"$inc":4}}');
+    });
+
+    it('differentChange_earlySaveKeepsOrderWithEvents', 0, async () => {
+      const h: Harness = await buildHarness();
+      await h.instance.events.recordEvent('e1');
+      h.instance.userProfile.increment('x');
+      h.instance.userProfile.multiply('x', 3);
+      await h.instance.userProfile.save();
+      await flushTick(80);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(2);
+      expect(modifierOf(uds[0]['custom'] as Record<string, Object>, 'x', '$inc') as number).assertEqual(1);
+      expect(modifierOf(uds[1]['custom'] as Record<string, Object>, 'x', '$mul') as number).assertEqual(3);
+      assertWireOrder(h.network.calls, ['events=', 'user_details=', 'user_details=']);
+    });
+
+    it('setProperties_conflictingKeys_oneEarlySaveThenWholeCall', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.increment('a');
+      h.instance.userProfile.increment('b');
+      const props: SegmentationMap = { 'a': '1', 'b': '2', 'c': '3', 'name': 'Jo' };
+      h.instance.userProfile.setProperties(props);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(2);
+      expect(JSON.stringify(uds[0])).assertEqual('{"custom":{"a":{"$inc":1},"b":{"$inc":1}}}');
+      expect(uds[1]['name'] as string).assertEqual('Jo');
+      expect(JSON.stringify(uds[1]['custom'])).assertEqual('{"a":"1","b":"2","c":"3"}');
+    });
+
+    it('setProperties_noConflict_noEarlySave', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.increment('a');
+      const props: SegmentationMap = { 'b': '2', 'c': '3' };
+      h.instance.userProfile.setProperties(props);
+      h.instance.userProfile.setProperty('b', '4');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(1);
+      expect(JSON.stringify(uds[0]['custom'])).assertEqual('{"b":"4","c":"3","a":{"$inc":1}}');
+    });
+
+    it('withoutUsersConsent_callsAreIgnored', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.consent.setRequiresConsent(true);
+      });
+      const props: SegmentationMap = { 'email': 'a@x.com', 'level': 5 };
+      h.instance.userProfile.setProperties(props);
+      h.instance.userProfile.setProperty('score', 10);
+      h.instance.userProfile.incrementBy('score', 5);
+      h.instance.consentModule.giveConsent(['users']);
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"pro"}}]');
+    });
+
+    it('withoutUsersConsent_nothingReachesTheNextUser', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.consent.setRequiresConsent(true);
+      });
+      h.instance.userProfile.setProperty('email', 'a@x.com');
+      h.instance.userProfile.incrementBy('visits', 5);
+      await h.instance.userProfile.save();
+      await h.instance.deviceId.changeWithoutMerge('next_user');
+      h.instance.consentModule.giveConsentAll();
+      h.instance.userProfile.increment('visits');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"visits":{"$inc":1}}}]');
+    });
+
+    it('deviceIdChange_changesMadeUntilTheConsentIsReset_doNotReachTheNextUser', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.consent.setRequiresConsent(true).giveAll();
+      });
+      const changed: Promise<void> = h.instance.deviceId.changeWithoutMerge('next_user');
+      let made: number = 0;
+      while (h.instance.consentModule.hasConsent('users') && made < 5000) {
+        h.instance.userProfile.setProperty('email', 'a@x.com');
+        made++;
+        // One step of the SDK per change; now and then its timers get a turn too.
+        await (made % 100 === 0 ? flushTick(1) : Promise.resolve());
+      }
+      await changed;
+      expect(made > 1 && made < 5000).assertTrue();
+      h.instance.consentModule.giveConsentAll();
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      await flushTick(80);
+      const next: RecordedCall[] = h.network.findCallsWithParam('user_details=')
+        .filter((c: RecordedCall) => c.data.indexOf('device_id=next_user') !== -1);
+      expect(next.map((c: RecordedCall) => parseQueryParams(c.data)['user_details']).join(','))
+        .assertEqual('{"custom":{"plan":"pro"}}');
+    });
+
+    it('usersConsentRemoved_waitingChangesAreDropped', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.consent.setRequiresConsent(true).giveAll();
+      });
+      h.instance.userProfile.setProperty('email', 'a@x.com');
+      h.instance.userProfile.increment('x');
+      h.instance.userProfile.multiply('x', 2);
+      h.instance.consentModule.removeConsent(['users']);
+      h.instance.consentModule.giveConsent(['users']);
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      await flushTick(80);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"pro"}}]');
+    });
+
+    it('settledSave_beforeDeviceIdChange_keepsOldDeviceId', 0, async () => {
+      const h: Harness = await buildHarness();
+      const oldId: string = h.instance.deviceId.getID();
+      h.instance.userProfile.increment('x');
+      h.instance.userProfile.setProperty('x', 'plain');
+      h.instance.userProfile.clear();
+      await h.instance.deviceId.changeWithoutMerge('next_user');
+      await flushTick(80);
+      const calls = h.network.findCallsWithParam('user_details=');
+      expect(calls.length).assertEqual(1);
+      expect(parseQueryParams(calls[0].data)['device_id']).assertEqual(oldId);
+      expect(JSON.stringify(parseUserDetails(calls[0].data))).assertEqual('{"custom":{"x":{"$inc":1}}}');
+    });
+
+    it('settledSave_usersConsentRemovedBeforeItRuns_notSent', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.consent.setRequiresConsent(true).giveAll();
+      });
+      h.instance.userProfile.increment('x');
+      h.instance.userProfile.setProperty('x', 'plain');
+      h.instance.consentModule.removeConsent(['users']);
+      await h.instance.userProfile.save();
+      await flushTick(80);
+      expect(h.network.findCallsWithParam('user_details=').length).assertEqual(0);
+    });
+
+    it('settledSave_behindAnEarlierSave_stillGoesFirst', 0, async () => {
+      const h: Harness = await buildHarness();
+      const earlier: Promise<void> = h.instance.userProfile.save();
+      h.instance.userProfile.increment('a');
+      h.instance.userProfile.setProperty('a', '5');
+      await earlier;
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      const uds: Record<string, Object>[] = allUserDetails(h);
+      expect(uds.length).assertEqual(2);
+      expect(JSON.stringify(uds[0])).assertEqual('{"custom":{"a":{"$inc":1}}}');
+      expect(JSON.stringify(uds[1])).assertEqual('{"custom":{"a":"5"}}');
+    });
+
+    it('settledSave_changeWithoutMergeWhileItIsStored_keepsOldDeviceId', 0, async () => {
+      await changeIdWhileSaving(false);
+    });
+
+    it('settledSave_changeWithMergeWhileItIsStored_keepsOldDeviceId', 0, async () => {
+      await changeIdWhileSaving(true);
+    });
+
+    it('nonFiniteNumbers_refusedWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      h.instance.userProfile.incrementBy('x', 2);
+      h.instance.userProfile.incrementBy('x', Number.NaN);
+      h.instance.userProfile.multiply('y', Number.POSITIVE_INFINITY);
+      h.instance.userProfile.saveMax('y', Number.NEGATIVE_INFINITY);
+      h.instance.userProfile.saveMin('y', Number.NaN);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"x":{"$inc":2}}}]');
+      expect(warnings.filter((m: string) => m.indexOf('finite') !== -1).length).assertEqual(4);
+    });
+
+    it('modifiers_valueOfTheWrongType_ignoredWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      const answers: ServerAnswer[] = [
+        JSON.parse('{"id":42}') as ServerAnswer,
+        JSON.parse('{"points":null}') as ServerAnswer,
+        JSON.parse('{"points":"5","id":null}') as ServerAnswer
+      ];
+      h.instance.userProfile.setProperty('plan', 'pro');
+      for (let i = 0; i < answers.length; i++) {
+        h.instance.userProfile.incrementBy('points', answers[i].points);
+        h.instance.userProfile.multiply('points', answers[i].points);
+        h.instance.userProfile.saveMax('points', answers[i].points);
+        h.instance.userProfile.saveMin('points', answers[i].points);
+        h.instance.userProfile.setOnce('ids', answers[i].id);
+        h.instance.userProfile.push('ids', answers[i].id);
+        h.instance.userProfile.pushUnique('ids', answers[i].id);
+        h.instance.userProfile.pull('ids', answers[i].id);
+      }
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"pro"}}]');
+      expect(warnings.length).assertEqual(24);
+    });
+
+    it('incrementAndMultiply_numberTheServerStoresAsText_ignoredWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      h.instance.userProfile.setProperty('plan', 'pro');
+      h.instance.userProfile.incrementBy('big', 10000000000000000);
+      h.instance.userProfile.incrementBy('big', -1000000000000000);
+      h.instance.userProfile.multiply('big', 10000000000000000);
+      h.instance.userProfile.incrementBy('longest', 9007199254740991);
+      h.instance.userProfile.multiply('lowest', -999999999999999);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h)))
+        .assertEqual('[{"custom":{"plan":"pro","longest":{"$inc":9007199254740991},"lowest":{"$mul":-999999999999999}}}]');
+      expect(warnings.length).assertEqual(3);
+    });
+
+    it('setProperties_emptyNameAndNonFiniteNumbers_ignoredWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      const props: SegmentationMap = {
+        '': 'v',
+        'name': 'Jane',
+        'byear': Number.NaN,
+        'score': Number.POSITIVE_INFINITY,
+        'b': 1
+      };
+      h.instance.userProfile.setProperties(props);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"name":"Jane","custom":{"b":1}}]');
+      expect(warnings.length).assertEqual(3);
+    });
+
+    it('save_takesTheChangesWhenItIsCalled', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.setProperty('a', 1);
+      const saved: Promise<void> = h.instance.userProfile.save();
+      h.instance.userProfile.setProperty('a', 2);
+      h.instance.userProfile.clear();
+      await saved;
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"a":1}}]');
+    });
+
+    it('changeAfterAnEventThatIsNotAwaited_isSentAfterTheEvent', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.setProperty('plan', 'free');
+      const recorded: Promise<void> = h.instance.events.recordEvent('signup');
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await recorded;
+      await h.instance.userProfile.save();
+      await flushTick(80);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"free"}},{"custom":{"plan":"pro"}}]');
+      assertWireOrder(h.network.calls, ['user_details=', 'events=', 'user_details=']);
+    });
+
+    it('changesAroundAnEventThatIsNotAwaited_keepTheCallOrder', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.setProperty('plan', 'free');
+      const recorded: Promise<void> = h.instance.events.recordEvent('signup');
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      await recorded;
+      await flushTick(80);
+      expect(sentInOrder(h)).assertEqual('{"custom":{"plan":"free"}},signup,{"custom":{"plan":"pro"}}');
+    });
+
+    it('changeAfterASaveThatIsNotAwaited_isSentAfterTheEventBetweenThem', 0, async () => {
+      const h: Harness = await buildHarness();
+      await h.instance.events.recordEvent('open');
+      const saved: Promise<void> = h.instance.userProfile.save();
+      await h.instance.events.recordEvent('signup');
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      await saved;
+      await flushTick(80);
+      expect(sentInOrder(h)).assertEqual('open,signup,{"custom":{"plan":"pro"}}');
+    });
+
+    it('eventsRecordedWhileASaveIsStored_keepTheirOrderAndShareARequest', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sessions.enableManualControl(); });
+      h.storage.queueWriteDelayMs = 30;
+      h.instance.userProfile.setProperty('plan', 'pro');
+      const saved: Promise<void> = h.instance.userProfile.save();
+      await flushTick(5);
+      const recorded: Promise<void>[] = ['e1', 'e2', 'e3', 'e4'].map((key: string): Promise<void> => h.instance.events.recordEvent(key));
+      await Promise.all(recorded);
+      await saved;
+      await h.instance.flushEvents();
+      await flushTick(200);
+      expect(sentInOrder(h)).assertEqual('{"custom":{"plan":"pro"}},e1,e2,e3,e4');
+      expect(h.network.findCallsWithParam('events=').length).assertEqual(1);
+    });
+
+    it('stop_waitsForASaveThatIsStillBeingStored', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sessions.enableManualControl(); });
+      h.instance.requestQueue.pause();
+      h.storage.queueWriteDelayMs = 40;
+      h.instance.userProfile.setProperty('plan', 'pro');
+      const saved: Promise<void> = h.instance.userProfile.save();
+      await flushTick(5);
+      await h.instance.stop();
+      const stored: string[] = await storedRequests(h);
+      expect(stored.length).assertEqual(1);
+      expect(stored[0].indexOf('user_details={"custom":{"plan":"pro"}}') !== -1).assertTrue();
+      await saved;
+    });
+
+    it('arrayValue_changedByTheAppAfterTheCall_isSentAsGiven', 0, async () => {
+      const h: Harness = await buildHarness();
+      const tags: string[] = ['a'];
+      h.instance.userProfile.setProperty('tags', tags);
+      tags.push('b');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"tags":["a"]}}]');
+    });
+
+    it('arrayWithANonFiniteNumber_ignoredWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      const scores: number[] = [1, Number.NaN, 2];
+      const levels: number[] = [1, 2];
+      const props: SegmentationMap = { 'scores': scores, 'levels': levels };
+      h.instance.userProfile.setProperties(props);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"levels":[1,2]}}]');
+      expect(warnings.length).assertEqual(1);
+    });
+
+    it('modifiers_emptyName_ignoredWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      h.instance.userProfile.increment('');
+      h.instance.userProfile.push('', 'x');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(allUserDetails(h).length).assertEqual(0);
+      expect(warnings.length).assertEqual(2);
+    });
+
+    it('ignoredNamesAndValues_areCountedForTheHealthCheck', 0, async () => {
+      const h: Harness = await buildHarness();
+      const codes: string[] = [];
+      h.logger.setHealthCodeListener((code: string): void => { codes.push(code); });
+      const props: SegmentationMap = { '': 'v', 'none': null, 'score': Number.NaN };
+      h.instance.userProfile.setProperties(props);
+      h.instance.userProfile.setProperty('', 'v');
+      h.instance.userProfile.increment('');
+      h.instance.userProfile.incrementBy('points', Number.NaN);
+      h.instance.userProfile.setProperty('plan', 'pro');
+      expect(codes.join(',')).assertEqual('w700,w700,w700,w700,w700,w700');
+    });
+
+    it('save_eventsRecordedWhileOthersAreStored_goFirst', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.events.setQueueSizeToSend(2); });
+      h.storage.queueWriteDelayMs = 30;
+      await h.instance.events.recordEvent('e1');
+      const recorded: Promise<void> = h.instance.events.recordEvent('e2');
+      await flushTick(5);
+      await h.instance.events.recordEvent('e3');
+      h.instance.userProfile.setProperty('x', 1);
+      await h.instance.userProfile.save();
+      await recorded;
+      await flushTick(200);
+      expect(h.network.findCallsWithParam('events=').length).assertEqual(2);
+      assertWireOrder(h.network.calls, ['events=', 'events=', 'user_details=']);
+    });
+
+    it('combine_saveMaxAndSaveMinOfLongNumbers_staysOneRequest', 0, async () => {
+      const h: Harness = await buildHarness();
+      const times: number[] = [1766534400000001, 1766534400000002, 1766534400000000];
+      for (let i = 0; i < times.length; i++) {
+        h.instance.userProfile.saveMax('last', times[i]);
+        h.instance.userProfile.saveMin('first', times[i]);
+      }
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h)))
+        .assertEqual('[{"custom":{"last":{"$max":1766534400000002},"first":{"$min":1766534400000000}}}]');
+    });
+
+    it('propertiesNamedLikeObjectMembers_areOrdinaryProperties', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.setProperty('plan', 'gold');
+      h.instance.userProfile.setProperty('toString', 5);
+      h.instance.userProfile.push('constructor', 'x');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h)))
+        .assertEqual('[{"custom":{"plan":"gold","toString":5,"constructor":{"$push":["x"]}}}]');
     });
 
     it('userProfileWireOrder_consentBeforeBeginSessionBeforeUserDetails', 0, async () => {
