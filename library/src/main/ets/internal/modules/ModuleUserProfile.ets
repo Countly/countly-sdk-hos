@@ -41,8 +41,8 @@ class PendingModifier {
  * device-id change). With no events buffered the auto-trigger no-ops.
  *
  * Every flush and save runs in order on `this.chain`. A save takes the
- * buffers out synchronously when its entry runs, after the changes settled
- * before a different change (`settled`), which go first in call order.
+ * buffers out when it is called (`settled`), so later changes belong to a
+ * later request, and sends them when its entry runs.
  *
  * Without the "users" consent every mutation is ignored, and the consent's
  * removal drops what waits: nothing of it may be sent, also not later.
@@ -83,7 +83,7 @@ export class ModuleUserProfile extends ModuleBase {
     return Promise.resolve();
   }
 
-  /** True while changes wait to be saved, including those settled before a different change. */
+  /** True while changes wait to be saved, including those a save has taken out and not sent yet. */
   public hasPendingChanges(): boolean { return this.pending || this.settled.length > 0; }
 
   public setProperty(key: string, value: SegmentationValue): void {
@@ -193,7 +193,7 @@ export class ModuleUserProfile extends ModuleBase {
    */
   public async save(): Promise<void> {
     if (this.rejectIfHalted('ModuleUserProfile', 'save')) return;
-    await this.scheduleUnconditionalSave();
+    await this.settleAndSave('explicit save');
   }
 
   public clear(): void {
@@ -236,14 +236,23 @@ export class ModuleUserProfile extends ModuleBase {
   }
 
   /**
-   * Explicit-save chain entry, flushes events first (so the wire orders
-   * events= before user_details=) and then ships the bundled user_details.
-   * Used by the public `save()` method so integrators (and
+   * Takes the changes out of the buffers now, so a change made after this
+   * call belongs to a later request, and appends the chain entry that sends
+   * them. Used by the public `save()` method so integrators (and
    * `saveUserProfileIfPending` callers) can land a user_details request
    * without first recording an event.
    */
-  private scheduleUnconditionalSave(): Promise<void> {
-    return this.appendToChain((): Promise<void> => this.flushEventsThenSave(true), 'explicit save');
+  private settleAndSave(label: string): Promise<void> {
+    if (this.pending) this.settled.push(this.takePendingChanges());
+    return this.appendToChain((): Promise<void> => this.flushEventsThenSendSettled(), label);
+  }
+
+  /**
+   * Makes room for a change to a property whose pending change it cannot be
+   * combined with: everything pending is saved, ahead of the new change.
+   */
+  private saveBeforeDifferentChange(): void {
+    void this.settleAndSave('save before a different change');
   }
 
   /** Runs `task` after everything already on the chain; a failure is logged and does not stop later entries. */
@@ -260,36 +269,21 @@ export class ModuleUserProfile extends ModuleBase {
     await this.core.flushEvents();
   }
 
-  private async flushEventsThenSave(includePending: boolean): Promise<void> {
+  /**
+   * Sends the settled changes, oldest first. They are taken out
+   * synchronously before awaiting enqueue, so nothing is sent twice.
+   * Tradeoff: enqueue rejection drops the body, same drop-on-failure model
+   * as ModuleEvents.flushEventQueue.
+   */
+  private async flushEventsThenSendSettled(): Promise<void> {
     // Order matters: events first so any in-memory event batch lands in the
     // request queue ahead of the user_details request.
     await this.core.flushEvents();
-    await this.saveInternal(includePending);
-  }
-
-  /**
-   * Sends the settled changes, oldest first, then (with `includePending`)
-   * the buffers. All of it is taken out synchronously before awaiting
-   * enqueue, so a change made meanwhile owns a later request instead of
-   * being sent twice or out of order. Tradeoff: enqueue rejection drops the
-   * body, same drop-on-failure model as ModuleEvents.flushEventQueue.
-   */
-  private async saveInternal(includePending: boolean): Promise<void> {
     this.dropChangesWithoutConsent();
     const requests: Record<string, Object | null>[] = this.settled;
     this.settled = [];
-    if (includePending && this.pending) requests.push(this.takePendingChanges());
     // All at once: while one of them waits for the storage, a device ID change could reach the later ones.
     await Promise.all(requests.map((userDetails: Record<string, Object | null>): Promise<void> => this.enqueueUserDetails(userDetails)));
-  }
-
-  /**
-   * Makes room for a change to a property whose pending change it cannot be
-   * combined with: everything pending is saved, ahead of the new change.
-   */
-  private saveBeforeDifferentChange(): void {
-    this.settled.push(this.takePendingChanges());
-    this.appendToChain((): Promise<void> => this.flushEventsThenSave(false), 'save before a different change');
   }
 
   /** Builds the `user_details` object from the pending changes and empties the buffers. */

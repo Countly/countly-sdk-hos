@@ -1955,6 +1955,29 @@ export default function userProfileTest() {
       expect(warnings.filter((m: string) => m.indexOf('[ModuleUserProfile]') !== -1 && m.indexOf('finite') !== -1).length).assertEqual(4);
     });
 
+    it('save_takesTheChangesWhenItIsCalled', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.setProperty('a', 1);
+      const saved: Promise<void> = h.instance.userProfile.save();
+      h.instance.userProfile.setProperty('a', 2);
+      h.instance.userProfile.clear();
+      await saved;
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"a":1}}]');
+    });
+
+    it('changeAfterAnEventThatIsNotAwaited_isSentAfterTheEvent', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.setProperty('plan', 'free');
+      const recorded: Promise<void> = h.instance.events.recordEvent('signup');
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await recorded;
+      await h.instance.userProfile.save();
+      await flushTick(80);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"free"}},{"custom":{"plan":"pro"}}]');
+      assertWireOrder(h.network.calls, ['user_details=', 'events=', 'user_details=']);
+    });
+
     it('save_eventsRecordedWhileOthersAreStored_goFirst', 0, async () => {
       const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.events.setQueueSizeToSend(2); });
       h.storage.queueWriteDelayMs = 30;

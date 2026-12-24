@@ -34,6 +34,7 @@
 * Mitigated an issue where repeating a user property modifier on a property before a save kept only the last value. Increments now add up, multiplications multiply, "saveMax" keeps the highest value, "saveMin" the lowest, "setOnce" the first, and "push", "pushUnique" and "pull" collect every value in call order. A different change to a property with a pending change saves the pending changes first, and a modifier value that is not a finite number is ignored with a warning.
 * Mitigated an issue where events recorded while other events were being stored were sent after user properties changed later, and after "changeWithoutMerge" under the new device ID.
 * Mitigated an issue where user properties set without the "users" consent were sent once the consent was given, after a device ID change also for the next user.
+* Mitigated an issue where a user property changed right after "save()" or right after an event could be sent with the changes before it.
 
 ## 26.1.0
 
