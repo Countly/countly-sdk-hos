@@ -390,10 +390,9 @@ export class ModuleCrashes extends ModuleBase {
     // Take the LAST maxBreadcrumbCount entries, a filter that pushes new
     // breadcrumbs past the cap should ship the most recent ones, not the
     // oldest. Mirrors the rotate-on-add behavior (oldest dropped first).
-    const cap: number = this.config.limits.maxBreadcrumbCount;
-    const finalBreadcrumbs: string[] = crashData.breadcrumbs.length <= cap
-      ? crashData.breadcrumbs.slice()
-      : crashData.breadcrumbs.slice(crashData.breadcrumbs.length - cap);
+    const finalBreadcrumbs: string[] = crashData.breadcrumbs
+      .slice(-this.config.limits.maxBreadcrumbCount)
+      .map((breadcrumb: string): string => Utils.truncate(breadcrumb, this.config.limits.maxValueSize));
 
     const crashObj: Record<string, Object> = {};
     const metricKeys: string[] = Object.keys(crashData.crashMetrics);

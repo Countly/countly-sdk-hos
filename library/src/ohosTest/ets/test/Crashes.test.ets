@@ -458,6 +458,19 @@ export default function crashesTest() {
       expect(decoded.indexOf('"_logs":"6\\n7"') !== -1).assertTrue();
     });
 
+    it('globalCrashFilter_longBreadcrumb_isCutToTheValueLimit', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.crashes.setGlobalCrashFilterCallback((crash: CrashData): boolean => {
+          crash.breadcrumbs.push('f'.repeat(1000));
+          return false;
+        });
+      });
+      h.instance.crashes.addCrashBreadcrumb('a'.repeat(1000));
+      await h.instance.crashes.recordHandledException(new Error('err'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h))).assertEqual(JSON.stringify([`${'a'.repeat(256)}\n${'f'.repeat(256)}`]));
+    });
+
     it('globalCrashFilter_invalidSegmentationValuesStripped', 0, async () => {
       // Android: recordException_globalCrashFilter_invalidCustomSegmentations
       //, unsupported data types added during filtering must be scrubbed

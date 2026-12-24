@@ -32,6 +32,7 @@
 * Mitigated an issue where an event could be sent with a negative duration, for example a timed event ended right after it started. A negative duration is now sent as 0.
 * Mitigated an issue where crash breadcrumbs recorded without the "crashes" consent were kept and sent with a crash report once the consent was given. Removing the consent now also clears the breadcrumbs.
 * Mitigated an issue where a crash report also carried the breadcrumbs of earlier crash reports, and breadcrumbs added after the crash. Every crash report now starts with an empty list.
+* Mitigated an issue where breadcrumbs added or changed by the crash filter were not cut to the maximum value size.
 * Mitigated an issue where calling "Countly.initShared" or "Countly.createInstance" again ignored the new config without a warning.
 
 ## 26.1.0
