@@ -26,6 +26,14 @@ class NestedBag {
   }
 }
 
+/** The breadcrumbs of every crash report sent so far, oldest report first. */
+function sentBreadcrumbs(h: Harness): string[] {
+  return h.network.findCallsWithParam('crash=').map((c: RecordedCall): string => {
+    const crash: Record<string, Object> = JSON.parse(parseQueryParams(c.data)['crash']) as Record<string, Object>;
+    return crash['_logs'] as string;
+  });
+}
+
 export default function crashesTest() {
   describe('CrashesTest', () => {
     afterEach((): void => { try { assertAllRecordedCallsValid(); } finally { clearTestHarnesses(); } });
@@ -76,10 +84,33 @@ export default function crashesTest() {
       h.instance.crashes.addCrashBreadcrumb('bc-3');
       await h.instance.crashes.recordHandledException(new Error('err'), null);
       await flushTick(60);
-      const calls: RecordedCall[] = h.network.findCallsWithParam('crash=');
-      expect(calls.length).assertEqual(1);
-      const crash: Record<string, Object> = JSON.parse(parseQueryParams(calls[0].data)['crash']) as Record<string, Object>;
-      expect(crash['_logs'] as string).assertEqual('bc-2\nbc-3');
+      expect(JSON.stringify(sentBreadcrumbs(h))).assertEqual(JSON.stringify(['bc-2\nbc-3']));
+    });
+
+    it('breadcrumbs_withoutTheCrashesConsent_areNotKept', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.consent.setRequiresConsent(true); });
+      h.instance.crashes.addCrashBreadcrumb('before the consent');
+      h.instance.consentModule.giveConsent(['crashes']);
+      h.instance.crashes.addCrashBreadcrumb('with the consent');
+      await h.instance.crashes.recordHandledException(new Error('err'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h))).assertEqual(JSON.stringify(['with the consent']));
+    });
+
+    it('breadcrumbs_crashesConsentRemoved_areCleared', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.consent.setRequiresConsent(true).giveAll(); });
+      h.instance.crashes.addCrashBreadcrumb('old consent');
+      h.instance.consentModule.removeConsent(['views']);
+      h.instance.crashes.addCrashBreadcrumb('other consent removed');
+      await h.instance.crashes.recordHandledException(new Error('first'), null);
+      h.instance.crashes.addCrashBreadcrumb('old consent');
+      h.instance.consentModule.removeConsent(['crashes']);
+      h.instance.consentModule.giveConsent(['crashes']);
+      h.instance.crashes.addCrashBreadcrumb('new consent');
+      await h.instance.crashes.recordHandledException(new Error('second'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h)))
+        .assertEqual(JSON.stringify(['old consent\nother consent removed', 'new consent']));
     });
 
     it('filter_canDropCrash', 0, async () => {

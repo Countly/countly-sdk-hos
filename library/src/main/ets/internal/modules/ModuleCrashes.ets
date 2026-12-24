@@ -4,7 +4,7 @@ import { SdkCore } from '../SdkCore';
 import { InternalConfig } from '../InternalConfig';
 import { DeviceInfo } from '../DeviceInfo';
 import { Utils } from '../Utils';
-import { CountlyFeature, CrashData, SegmentationMap, ThreadStackEntry, ThreadStackProvider } from '../../types/Types';
+import { ConsentChangeSource, CountlyFeature, CrashData, SegmentationMap, ThreadStackEntry, ThreadStackProvider } from '../../types/Types';
 import { HEALTH_CHECK_CRASH_COUNT_KEY } from './ModuleHealthCheck';
 
 const MAX_STACK_TRACE_CHARS: number = 20000;
@@ -175,6 +175,10 @@ export class ModuleCrashes extends ModuleBase {
       this.config.logger.healthCode('w700', 'crashes');
       return;
     }
+    if (!this.core.consentModule.hasConsent(CountlyFeature.CRASHES)) {
+      this.config.logger.v('[ModuleCrashes] addBreadcrumb, no crashes consent, ignored');
+      return;
+    }
     const truncated: string = Utils.truncate(record, this.config.limits.maxValueSize);
     this.breadcrumbs.push(truncated);
     while (this.breadcrumbs.length > this.config.limits.maxBreadcrumbCount) {
@@ -190,6 +194,11 @@ export class ModuleCrashes extends ModuleBase {
   public async recordUnhandledException(err: Error, customSegmentation: SegmentationMap | null): Promise<void> {
     if (this.rejectIfHalted('ModuleCrashes', 'recordUnhandledException')) return;
     await this.recordInternal(err, customSegmentation, true);
+  }
+
+  public override consentWillChange(added: string[], removed: string[], source: ConsentChangeSource): Promise<void> {
+    if (removed.indexOf(CountlyFeature.CRASHES) !== -1) this.breadcrumbs = [];
+    return Promise.resolve();
   }
 
   public override async onDeviceIdChangedNotMerged(_oldId: string, _newId: string): Promise<void> {
