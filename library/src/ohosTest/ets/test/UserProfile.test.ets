@@ -1993,6 +1993,17 @@ export default function userProfileTest() {
       assertWireOrder(h.network.calls, ['events=', 'events=', 'user_details=']);
     });
 
+    it('propertiesNamedLikeObjectMembers_areOrdinaryProperties', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.setProperty('plan', 'gold');
+      h.instance.userProfile.setProperty('toString', 5);
+      h.instance.userProfile.push('constructor', 'x');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h)))
+        .assertEqual('[{"custom":{"plan":"gold","toString":5,"constructor":{"$push":["x"]}}}]');
+    });
+
     it('userProfileWireOrder_consentBeforeBeginSessionBeforeUserDetails', 0, async () => {
       const h: Harness = await buildHarness((cfg) => {
         cfg.consent.setRequiresConsent(true).giveAll();
