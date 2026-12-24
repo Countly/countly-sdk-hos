@@ -1818,26 +1818,73 @@ export default function userProfileTest() {
       expect(JSON.stringify(uds[0]['custom'])).assertEqual('{"b":"4","c":"3","a":{"$inc":1}}');
     });
 
-    it('withoutUsersConsent_differentChangeOnlyReplacesItsProperty', 0, async () => {
+    it('withoutUsersConsent_callsAreIgnored', 0, async () => {
       const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
         cfg.consent.setRequiresConsent(true);
       });
-      h.instance.userProfile.increment('x');
-      h.instance.userProfile.increment('y');
-      h.instance.userProfile.multiply('x', 2);
-      h.instance.userProfile.setProperty('y', 'plain');
-      const props: SegmentationMap = { 'x': 'set' };
+      const props: SegmentationMap = { 'email': 'a@x.com', 'level': 5 };
       h.instance.userProfile.setProperties(props);
-      h.instance.userProfile.increment('z');
-      await flushTick(60);
-      expect(h.network.findCallsWithParam('user_details=').length).assertEqual(0);
-
+      h.instance.userProfile.setProperty('score', 10);
+      h.instance.userProfile.incrementBy('score', 5);
       h.instance.consentModule.giveConsent(['users']);
+      h.instance.userProfile.setProperty('plan', 'pro');
       await h.instance.userProfile.save();
       await flushTick(60);
-      const uds: Record<string, Object>[] = allUserDetails(h);
-      expect(uds.length).assertEqual(1);
-      expect(JSON.stringify(uds[0]['custom'])).assertEqual('{"y":"plain","x":"set","z":{"$inc":1}}');
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"pro"}}]');
+    });
+
+    it('withoutUsersConsent_nothingReachesTheNextUser', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.consent.setRequiresConsent(true);
+      });
+      h.instance.userProfile.setProperty('email', 'a@x.com');
+      h.instance.userProfile.incrementBy('visits', 5);
+      await h.instance.userProfile.save();
+      await h.instance.deviceId.changeWithoutMerge('next_user');
+      h.instance.consentModule.giveConsentAll();
+      h.instance.userProfile.increment('visits');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"visits":{"$inc":1}}}]');
+    });
+
+    it('deviceIdChange_changesMadeUntilTheConsentIsReset_doNotReachTheNextUser', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.consent.setRequiresConsent(true).giveAll();
+      });
+      const changed: Promise<void> = h.instance.deviceId.changeWithoutMerge('next_user');
+      let made: number = 0;
+      while (h.instance.consentModule.hasConsent('users') && made < 5000) {
+        h.instance.userProfile.setProperty('email', 'a@x.com');
+        made++;
+        // One step of the SDK per change; now and then its timers get a turn too.
+        await (made % 100 === 0 ? flushTick(1) : Promise.resolve());
+      }
+      await changed;
+      expect(made > 1 && made < 5000).assertTrue();
+      h.instance.consentModule.giveConsentAll();
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      await flushTick(80);
+      const next: RecordedCall[] = h.network.findCallsWithParam('user_details=')
+        .filter((c: RecordedCall) => c.data.indexOf('device_id=next_user') !== -1);
+      expect(next.map((c: RecordedCall) => parseQueryParams(c.data)['user_details']).join(','))
+        .assertEqual('{"custom":{"plan":"pro"}}');
+    });
+
+    it('usersConsentRemoved_waitingChangesAreDropped', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.consent.setRequiresConsent(true).giveAll();
+      });
+      h.instance.userProfile.setProperty('email', 'a@x.com');
+      h.instance.userProfile.increment('x');
+      h.instance.userProfile.multiply('x', 2);
+      h.instance.consentModule.removeConsent(['users']);
+      h.instance.consentModule.giveConsent(['users']);
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      await flushTick(80);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"pro"}}]');
     });
 
     it('settledSave_beforeDeviceIdChange_keepsOldDeviceId', 0, async () => {

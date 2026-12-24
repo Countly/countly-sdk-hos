@@ -3,7 +3,7 @@ import { SdkCore } from '../SdkCore';
 import { InternalConfig } from '../InternalConfig';
 import { Utils } from '../Utils';
 import { ListingFilters } from '../ServerConfig';
-import { CountlyFeature, SegmentationMap, SegmentationValue } from '../../types/Types';
+import { ConsentChangeSource, CountlyFeature, SegmentationMap, SegmentationValue } from '../../types/Types';
 
 const PREDEFINED_KEYS: string[] = ['name', 'username', 'email', 'organization', 'phone', 'picture', 'gender', 'byear'];
 const PICTURE_MAX_LEN: number = 4096;
@@ -43,6 +43,9 @@ class PendingModifier {
  * Every flush and save runs in order on `this.chain`. A save takes the
  * buffers out synchronously when its entry runs, after the changes settled
  * before a different change (`settled`), which go first in call order.
+ *
+ * Without the "users" consent every mutation is ignored, and the consent's
+ * removal drops what waits: nothing of it may be sent, also not later.
  */
 export class ModuleUserProfile extends ModuleBase {
   private core: SdkCore;
@@ -62,12 +65,22 @@ export class ModuleUserProfile extends ModuleBase {
   public override async onInit(): Promise<void> {
     // Apply initial user properties HERE, not in the constructor. Defer so
     // ModuleConsent exists (its ctor runs later in CountlyInstance) and so
-    // `limits` has been populated from any SBS response. `save()` at the
-    // first request-enqueue checkpoint will still consent-gate the payload.
+    // `limits` has been populated from any SBS response.
     const keys: string[] = Object.keys(this.config.initialUserProperties);
     if (keys.length > 0) {
       this.setProperties(this.config.initialUserProperties);
     }
+  }
+
+  public override consentWillChange(added: string[], removed: string[], source: ConsentChangeSource): Promise<void> {
+    this.dropChangesWithoutConsent();
+    return Promise.resolve();
+  }
+
+  public override onConsentChanged(added: string[], removed: string[], source: ConsentChangeSource): Promise<void> {
+    // A device ID change takes the consents away only after `consentWillChange`.
+    this.dropChangesWithoutConsent();
+    return Promise.resolve();
   }
 
   /** True while changes wait to be saved, including those settled before a different change. */
@@ -86,9 +99,10 @@ export class ModuleUserProfile extends ModuleBase {
 
   public setProperties(data: SegmentationMap): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'setProperties')) return;
+    if (this.rejectWithoutConsent('setProperties')) return;
     const keys: string[] = Object.keys(data);
     const accepted: string[] = [];
-    const modified: string[] = [];
+    let modified: boolean = false;
     for (let i = 0; i < keys.length; i++) {
       const key: string = keys[i];
       const value: SegmentationValue = data[key];
@@ -106,11 +120,10 @@ export class ModuleUserProfile extends ModuleBase {
       }
       accepted.push(key);
       if (PREDEFINED_KEYS.indexOf(key) === -1) {
-        const truncatedKey: string = Utils.truncate(key, this.config.limits.maxKeyLength);
-        if (this.modifiers[truncatedKey] !== undefined) modified.push(truncatedKey);
+        modified = modified || this.modifiers[Utils.truncate(key, this.config.limits.maxKeyLength)] !== undefined;
       }
     }
-    this.settleBefore(modified);
+    if (modified) this.saveBeforeDifferentChange();
     for (let i = 0; i < accepted.length; i++) {
       const key: string = accepted[i];
       const value: SegmentationValue = data[key];
@@ -185,10 +198,29 @@ export class ModuleUserProfile extends ModuleBase {
 
   public clear(): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'clear')) return;
+    this.emptyBuffers();
+  }
+
+  /** Forgets the changes that no save has taken out yet. */
+  private emptyBuffers(): void {
     this.predefined = {};
     this.customSet = {};
     this.modifiers = {};
     this.pending = false;
+  }
+
+  /** Drops everything that waits when the users consent is missing. */
+  private dropChangesWithoutConsent(): void {
+    if (this.core.consentModule.hasConsent(CountlyFeature.USERS)) return;
+    this.emptyBuffers();
+    this.settled = [];
+  }
+
+  /** Guard of every mutation: true, with a log, when the users consent is missing. */
+  private rejectWithoutConsent(methodName: string): boolean {
+    if (this.core.consentModule.hasConsent(CountlyFeature.USERS)) return false;
+    this.config.logger.v(`[ModuleUserProfile] ${methodName}, no users consent, ignored`);
+    return true;
   }
 
   /**
@@ -243,31 +275,19 @@ export class ModuleUserProfile extends ModuleBase {
    * body, same drop-on-failure model as ModuleEvents.flushEventQueue.
    */
   private async saveInternal(includePending: boolean): Promise<void> {
+    this.dropChangesWithoutConsent();
     const requests: Record<string, Object | null>[] = this.settled;
     this.settled = [];
-    if (!this.core.consentModule.hasConsent(CountlyFeature.USERS)) {
-      if (includePending) this.pending = false;
-      return;
-    }
     if (includePending && this.pending) requests.push(this.takePendingChanges());
     // All at once: while one of them waits for the storage, a device ID change could reach the later ones.
     await Promise.all(requests.map((userDetails: Record<string, Object | null>): Promise<void> => this.enqueueUserDetails(userDetails)));
   }
 
   /**
-   * Makes room for a change to `properties` that cannot be combined with
-   * their pending changes. With the users consent, the pending changes are
-   * settled now and saved on the chain, ahead of the new change. Without it
-   * nothing would be sent anyway, so the pending changes of those properties
-   * are dropped and the new change replaces them.
+   * Makes room for a change to a property whose pending change it cannot be
+   * combined with: everything pending is saved, ahead of the new change.
    */
-  private settleBefore(properties: string[]): void {
-    if (properties.length === 0) return;
-    if (!this.core.consentModule.hasConsent(CountlyFeature.USERS)) {
-      this.customSet = withoutKeys(this.customSet, properties);
-      this.modifiers = withoutKeys(this.modifiers, properties);
-      return;
-    }
+  private saveBeforeDifferentChange(): void {
     this.settled.push(this.takePendingChanges());
     this.appendToChain((): Promise<void> => this.flushEventsThenSave(false), 'save before a different change');
   }
@@ -299,10 +319,7 @@ export class ModuleUserProfile extends ModuleBase {
     if (Object.keys(custom).length > 0) {
       userDetails['custom'] = custom as Object | null;
     }
-    this.predefined = {};
-    this.customSet = {};
-    this.modifiers = {};
-    this.pending = false;
+    this.emptyBuffers();
     return userDetails;
   }
 
@@ -316,10 +333,11 @@ export class ModuleUserProfile extends ModuleBase {
   /**
    * Records one modifier. The same modifier on a property that has it
    * pending is combined with it; any other pending change of the property
-   * is settled first.
+   * is saved first.
    */
   private addModifier(modName: string, key: string, value: number | string): void {
     if (Utils.isNullOrEmpty(key)) return;
+    if (this.rejectWithoutConsent(modName)) return;
     if (typeof value === 'number' && !Number.isFinite(value)) {
       this.config.logger.w(`[ModuleUserProfile] ${modName} for '${key}', the value is not a finite number, ignored`);
       return;
@@ -331,9 +349,7 @@ export class ModuleUserProfile extends ModuleBase {
     const truncatedKey: string = Utils.truncate(key, this.config.limits.maxKeyLength);
     const current: PendingModifier | undefined = this.modifiers[truncatedKey];
     if (current === undefined || current.op !== modName || !combineInto(current, value)) {
-      if (current !== undefined || this.customSet[truncatedKey] !== undefined) {
-        this.settleBefore([truncatedKey]);
-      }
+      if (current !== undefined || this.customSet[truncatedKey] !== undefined) this.saveBeforeDifferentChange();
       const isArray: boolean = ARRAY_MODIFIERS.indexOf(modName) !== -1;
       this.modifiers[truncatedKey] = new PendingModifier(modName, isArray ? [value as string] : value);
     }
@@ -399,14 +415,4 @@ function combineInto(pending: PendingModifier, value: number | string): boolean 
   if (!Number.isFinite(combined) || Math.abs(combined) > MAX_COMBINED_NUMBER) return false;
   pending.value = combined;
   return true;
-}
-
-/** A copy of `record` without `keys`; strict ArkTS has no `delete`. */
-function withoutKeys<T>(record: Record<string, T>, keys: string[]): Record<string, T> {
-  const kept: Record<string, T> = {};
-  const recordKeys: string[] = Object.keys(record);
-  for (let i = 0; i < recordKeys.length; i++) {
-    if (keys.indexOf(recordKeys[i]) === -1) kept[recordKeys[i]] = record[recordKeys[i]];
-  }
-  return kept;
 }
