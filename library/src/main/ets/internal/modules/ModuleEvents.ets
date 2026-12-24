@@ -362,8 +362,13 @@ export class ModuleEvents extends ModuleBase {
   /** True when the in-memory event queue has at least one buffered event. */
   public hasPendingEvents(): boolean { return this.eventQueue.length > 0; }
 
-  public async flushEventQueue(): Promise<void> {
-    if (this.eventQueue.length === 0) return;
+  /**
+   * Moves one batch of events into a request. Returns whether it was stored:
+   * false when there is no event, when another flush is running and when the
+   * request queue refused the batch.
+   */
+  public async flushEventQueue(): Promise<boolean> {
+    if (this.eventQueue.length === 0) return false;
     if (this.flushInProgress) {
       // A concurrent flush is mid-await on `requestQueue.enqueue`; the
       // splice that would remove the in-flight batch hasn't run yet, so
@@ -371,7 +376,7 @@ export class ModuleEvents extends ModuleBase {
       // the next flush trigger (next recordEvent threshold, next
       // endSession/onEnterBackground) pick up anything that's accumulated.
       this.config.logger.d(`[ModuleEvents] flushEventQueue, skipped (concurrent flush in progress, queueSize=${this.eventQueue.length})`);
-      return;
+      return false;
     }
     this.flushInProgress = true;
     let settle: () => void = (): void => { /* replaced by the resolver below */ };
@@ -380,8 +385,9 @@ export class ModuleEvents extends ModuleBase {
       // Snapshot without mutating so an enqueue failure doesn't silently lose
       // events. Only after enqueue resolves do we drop them from the in-memory
       // queue. If enqueue throws, the events stay queued for the next trigger.
-      const count: number = Math.min(this.eventQueue.length, this.config.eventQueueThreshold);
-      const batch: QueuedEvent[] = this.eventQueue.slice(0, count);
+      const events: QueuedEvent[] = this.eventQueue;
+      const count: number = Math.min(events.length, this.config.eventQueueThreshold);
+      const batch: QueuedEvent[] = events.slice(0, count);
       const payload: Record<string, Object>[] = batch.map((e: QueuedEvent) => ModuleEvents.serializeEvent(e));
       const params: Record<string, string> = this.core.requestBuilder.baseParams();
       params['events'] = JSON.stringify(payload);
@@ -394,12 +400,14 @@ export class ModuleEvents extends ModuleBase {
         await this.core.requestQueue.enqueue(body);
       } catch (err) {
         this.config.logger.e(`[ModuleEvents] flushEventQueue, enqueue rejected: ${err}, events remain in memory queue`);
-        return;
+        return false;
       }
       // Successful enqueue, drop the batch. Splice on length not on identity
       // because internal events (e.g. NPS) could have been pushed during the
-      // await and we want the batched-out ones, not the newcomers.
-      this.eventQueue.splice(0, count);
+      // await and we want the batched-out ones, not the newcomers. The queue
+      // can also be replaced during the await, see `clearEventQueue`.
+      events.splice(0, count);
+      return true;
     } finally {
       this.flushInProgress = false;
       settle();
@@ -409,17 +417,16 @@ export class ModuleEvents extends ModuleBase {
   /**
    * Moves every buffered event into requests. A flush that is already running
    * is waited for instead of skipped, and the queue is flushed batch by batch
-   * until it is empty or a batch cannot be enqueued.
+   * until it is empty, events that arrive meanwhile included, or a batch
+   * cannot be enqueued.
    */
   public async flushAllEvents(): Promise<void> {
     while (this.eventQueue.length > 0) {
       if (this.flushInProgress) {
         await this.flushDone;
-        continue;
+      } else if (!await this.flushEventQueue()) {
+        return;
       }
-      const before: number = this.eventQueue.length;
-      await this.flushEventQueue();
-      if (this.eventQueue.length >= before) return;
     }
   }
 

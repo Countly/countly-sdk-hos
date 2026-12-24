@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect } from '@ohos/hypium';
 import { buildHarness, flushTick, Harness, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder, recordWithoutWaiting } from './TestHelpers';
+import { RecordedCall } from './doubles/FakeNetwork';
 import { FilterList } from '../../../main/ets/internal/ServerConfig';
 import { SegmentationMap } from '../../../main/ets/types/Types';
 
@@ -738,6 +739,37 @@ export default function eventsTest() {
       const stored: string = decodeURIComponent(h.storage.dump()['cly_request_queue'] ?? '');
       expect(stored.indexOf('"plan":"pro"') !== -1).assertTrue();
       expect(stored.indexOf('"logout"') > stored.indexOf('"plan":"pro"')).assertTrue();
+    });
+
+    it('flushEvents_eventRecordedWhileTheOthersAreStored_isFlushedToo', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.sessions.enableManualControl(); });
+      h.storage.queueWriteDelayMs = 30;
+      await h.instance.events.recordEvent('e1');
+      const flushed: Promise<void> = h.instance.flushEvents();
+      await flushTick(5);
+      await h.instance.events.recordEvent('e2');
+      await flushed;
+      expect(h.instance.hasPendingEvents()).assertFalse();
+      await flushTick(200);
+      expect(h.network.findCallsWithParam('events=').length).assertEqual(2);
+    });
+
+    it('flushQueues_whileEventsAreStored_keepsAnEventRecordedAfterIt', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.sessions.enableManualControl(); });
+      await flushTick(20);
+      h.storage.queueWriteDelayMs = 30;
+      await h.instance.events.recordEvent('e1');
+      const flushed: Promise<void> = h.instance.flushEvents();
+      await flushTick(5);
+      const cleared: Promise<void> = h.instance.requests.flushQueues();
+      await h.instance.events.recordEvent('e2');
+      await flushed;
+      await cleared;
+      await h.instance.flushEvents();
+      await flushTick(200);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('events=');
+      expect(calls.length).assertEqual(1);
+      expect(calls[0].data.indexOf('e2') !== -1).assertTrue();
     });
 
     it('negativeDuration_isSentAsZero', 0, async () => {
