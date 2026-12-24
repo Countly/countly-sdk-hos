@@ -702,6 +702,21 @@ export default function eventsTest() {
       expect(sent.indexOf('"dur":-') === -1).assertTrue();
     });
 
+    it('stop_eventRecordedWhileOthersAreStored_isQueued', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.events.setQueueSizeToSend(2); });
+      h.instance.requestQueue.pause();
+      h.storage.queueWriteDelayMs = 30;
+      await h.instance.events.recordEvent('e1');
+      const recorded: Promise<void> = h.instance.events.recordEvent('e2');
+      await flushTick(5);
+      await h.instance.events.recordEvent('e3');
+      await h.instance.stop();
+      await recorded;
+      const stored: string = decodeURIComponent(h.storage.dump()['cly_request_queue']);
+      expect(stored.indexOf('"e1"') !== -1 && stored.indexOf('"e2"') !== -1).assertTrue();
+      expect(stored.indexOf('"e3"') !== -1).assertTrue();
+    });
+
     it('negativeDuration_isSentAsZero', 0, async () => {
       const h: Harness = await buildHarness();
       await flushTick(60);

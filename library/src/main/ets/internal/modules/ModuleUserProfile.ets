@@ -205,6 +205,15 @@ export class ModuleUserProfile extends ModuleBase {
     await this.settleAndSave('explicit save');
   }
 
+  /** Saves waiting changes for the SDK itself, also while it stops: `save()` is refused then. */
+  public async saveIfPending(): Promise<void> {
+    if (this.hasPendingChanges()) await this.settleAndSave('automatic save');
+  }
+
+  public override async onHalt(): Promise<void> {
+    await this.saveIfPending();
+  }
+
   public clear(): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'clear')) return;
     this.emptyBuffers();

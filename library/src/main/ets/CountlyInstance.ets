@@ -606,9 +606,7 @@ export class CountlyInstance implements SdkCore {
   // SdkCore.ets).
 
   public async saveUserProfileIfPending(): Promise<void> {
-    if (this.userProfileModule.hasPendingChanges()) {
-      await this.userProfileModule.save();
-    }
+    await this.userProfileModule.saveIfPending();
   }
 
   public async saveHealthCheckState(): Promise<void> {
@@ -943,9 +941,10 @@ export class CountlyInstance implements SdkCore {
     // running. After this call, lifecycle is integrator-driven only.
     try { this.lifecycleObserver.deregister(); }
     catch (e) { this.config.logger.e(`stop, lifecycleObserver deregister rejected: ${e}`); }
-    // Await in order so pending events land first, then session end, then
-    // final crash flush. Any rejection is caught so shutdown still proceeds.
+    // Await in order so pending events land first, then user properties, session
+    // end and final crash flush. Any rejection is caught so shutdown still proceeds.
     try { await this.eventsModule.onHalt(); } catch (e) { this.config.logger.e(`stop, events onHalt rejected: ${e}`); }
+    try { await this.userProfileModule.onHalt(); } catch (e) { this.config.logger.e(`stop, userProfile onHalt rejected: ${e}`); }
     try { await this.sessionsModule.onHalt(); } catch (e) { this.config.logger.e(`stop, sessions onHalt rejected: ${e}`); }
     try { await this.crashesModule.onHalt(); } catch (e) { this.config.logger.e(`stop, crashes onHalt rejected: ${e}`); }
     try { await this.contentModule.onHalt(); } catch (e) { this.config.logger.e(`stop, content onHalt rejected: ${e}`); }

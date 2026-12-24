@@ -95,6 +95,12 @@ interface ServerAnswer {
   id: string;
 }
 
+/** The requests that wait in the storage, decoded and in the order in which they will be sent. */
+async function storedRequests(h: Harness): Promise<string[]> {
+  const stored: string[] = await h.storage.loadRequestQueue();
+  return stored.map((request: string): string => decodeURIComponent(request));
+}
+
 /** A harness that collects the warnings of the user profile module in `warnings`. */
 async function buildHarnessWithWarnings(warnings: string[]): Promise<Harness> {
   return buildHarness((cfg: TestableCountlyConfig) => {
@@ -665,6 +671,31 @@ export default function userProfileTest() {
       });
       await flushTick(60);
       expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"name":"InitName","custom":{"level":5}}]');
+    });
+
+    it('stop_waitingChangesAreQueuedBeforeTheSessionEnds', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sessions.enableManualControl(); });
+      await h.instance.sessions.beginSession();
+      await flushTick(60);
+      h.instance.requestQueue.pause();
+      await h.instance.events.recordEvent('e1');
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.stop();
+      const stored: string[] = await storedRequests(h);
+      expect(stored.length).assertEqual(3);
+      expect(stored[0].indexOf('"key":"e1"') !== -1).assertTrue();
+      expect(stored[1].indexOf('user_details={"custom":{"plan":"pro"}}') !== -1).assertTrue();
+      expect(stored[2].indexOf('end_session=1') !== -1).assertTrue();
+    });
+
+    it('stop_withoutASession_waitingChangesAreQueued', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sessions.enableManualControl(); });
+      h.instance.requestQueue.pause();
+      h.instance.userProfile.increment('visits');
+      await h.instance.stop();
+      const stored: string[] = await storedRequests(h);
+      expect(stored.length).assertEqual(1);
+      expect(stored[0].indexOf('user_details={"custom":{"visits":{"$inc":1}}}') !== -1).assertTrue();
     });
 
     // --- Ported from scUP_UserProfileTests.java (scenario tests) ---

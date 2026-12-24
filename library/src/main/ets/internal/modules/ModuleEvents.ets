@@ -431,7 +431,7 @@ export class ModuleEvents extends ModuleBase {
   }
 
   public override async onHalt(): Promise<void> {
-    await this.flushEventQueue();
+    await this.flushAllEvents();
   }
 
   /**
