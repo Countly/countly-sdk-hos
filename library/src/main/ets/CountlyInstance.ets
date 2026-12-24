@@ -988,13 +988,14 @@ export class CountlyInstance implements SdkCore {
    * slate: a new device ID is generated, no buffered traffic, no stale
    * config. Use this for "user data deletion" flows.
    *
-   * `stop()` runs first so module drains write their final state to disk
-   * before the wipe, but since the entire backing preferences file is
-   * cleared, the drained state is overwritten. The drain order doesn't
-   * affect what the next init sees; the wipe is exhaustive.
+   * Nothing that waits is sent or kept: the request queue is discarded before
+   * `stop()` lets the modules drain into it. A request on its way finishes,
+   * its answer changes nothing.
    */
   public async halt(): Promise<void> {
+    const discarded: Promise<void> = this.requestQueue.discard();
     await this.stop();
+    await discarded;
     if (this.config.storage) {
       const ok: boolean = await this.config.storage.clear();
       if (!ok) {

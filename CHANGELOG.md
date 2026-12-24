@@ -38,6 +38,7 @@
 * Mitigated an issue where a user property with an empty name, or a value the server can not use, such as a number with more than 16 digits for "incrementBy", made the server lose the other changes sent with it. Such calls are now ignored with a warning.
 * Mitigated an issue where the user properties given in the config were sent only with the next event, session or save.
 * Mitigated an issue where "countly.stop()" lost user property changes that were not saved yet, events the app did not wait for, and events recorded while others were being stored.
+* Mitigated an issue where "countly.halt()" could still send waiting data, or store it again after the wipe, so that the next start sent it.
 
 ## 26.1.0
 

@@ -51,6 +51,10 @@ export class RequestQueue {
   private processing: boolean = false;
   private paused: boolean = false;
   private halted: boolean = false;
+  /** True after `discard`: nothing is queued or stored any more. */
+  private discarded: boolean = false;
+  /** Settles when every write of the queue that has started is done. */
+  private writes: Promise<void> = Promise.resolve();
   private backoffUntilMs: number = 0;
   private backoffTimer: number | null = null;
   private consecutiveBackedOff: number = 0;
@@ -176,13 +180,25 @@ export class RequestQueue {
     if (this.backoffTimer !== null) { clearTimeout(this.backoffTimer); this.backoffTimer = null; }
   }
 
+  /**
+   * Permanent stop that also forgets every request, for a halt that deletes
+   * the data of the user. Resolves once no write of the queue is running, so
+   * the storage can be wiped after it.
+   */
+  public async discard(): Promise<void> {
+    this.halt();
+    this.discarded = true;
+    this.queue = [];
+    await this.writes;
+  }
+
   /** Test seam — true while the processor tick timer or backoff timer is armed. */
   public hasActiveTimers(): boolean {
     return this.processorTimer !== null || this.backoffTimer !== null;
   }
 
   public async enqueue(requestData: string): Promise<void> {
-    if (requestData.length === 0) return;
+    if (requestData.length === 0 || this.discarded) return;
     // Intentionally NOT gated on `config.halted`, `CountlyInstance.halt()`
     // sets `halted=true` BEFORE running `eventsModule.onHalt()` etc., and
     // those drains call this method (via `flushEventQueue`) to persist
@@ -533,8 +549,10 @@ export class RequestQueue {
   }
 
   private async persist(): Promise<void> {
-    if (!this.config.storage) return;
-    const ok: boolean = await this.config.storage.saveRequestQueue(this.queue);
+    if (!this.config.storage || this.discarded) return;
+    const write: Promise<boolean> = this.config.storage.saveRequestQueue(this.queue);
+    this.writes = Promise.allSettled([this.writes, write]).then((): void => { /* only the end counts */ });
+    const ok: boolean = await write;
     if (!ok) {
       // Storage write failed, in-memory queue is still authoritative, but
       // the integrator should know requests will be lost on process restart.
