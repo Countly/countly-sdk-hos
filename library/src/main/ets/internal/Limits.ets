@@ -10,4 +10,9 @@ export class Limits {
   public maxStackTraceLinesPerThread: number = 30;
   public maxStackTraceLineLength: number = 200;
   public maxStackTraceThreadCount: number = 50;
+
+  /** Whether `value` can be used as a limit: a whole number of at least 1. */
+  public static isValid(value: number): boolean {
+    return Number.isInteger(value) && value >= 1;
+  }
 }

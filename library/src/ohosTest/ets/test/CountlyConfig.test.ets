@@ -232,30 +232,26 @@ export default function countlyConfigTest() {
       expect(cfg.network.maxRequestQueueSize).assertEqual(1);
     });
 
-    /** SdkInternalLimitsConfig.setMaxKeyLength is unset by default, stores the value, and clamps to at least 1. */
-    it('setMaxKeyLength_defaultUnset_minClampOne', 0, () => {
+    /** SdkInternalLimitsConfig setters: unset by default, store a whole number of at least 1, ignore everything else. */
+    it('sdkInternalLimits_defaultUnset_invalidValuesIgnored', 0, () => {
       const cfg: TestableCountlyConfig = new TestableCountlyConfig(ctx(), 'https://x', 'k');
+      // What an app gets for a setting that is missing in its own JSON.
+      const missing: number = (JSON.parse('{}') as Record<string, number>)['limit'];
+      const invalid: number[] = [0, -5, NaN, Infinity, 2.5, missing];
+      for (let i = 0; i < invalid.length; i++) {
+        cfg.sdkInternalLimits.setMaxKeyLength(invalid[i]).setMaxBreadcrumbCount(invalid[i]);
+      }
       expect(cfg.sdkInternalLimits.maxKeyLength).assertNull();
-      cfg.sdkInternalLimits.setMaxKeyLength(40);
-      expect(cfg.sdkInternalLimits.maxKeyLength).assertEqual(40);
-      cfg.sdkInternalLimits.setMaxKeyLength(0);
-      expect(cfg.sdkInternalLimits.maxKeyLength).assertEqual(1);
-      cfg.sdkInternalLimits.setMaxKeyLength(-5);
-      expect(cfg.sdkInternalLimits.maxKeyLength).assertEqual(1);
-    });
-
-    /** SdkInternalLimitsConfig.setMaxBreadcrumbCount is unset by default, stores the value, and clamps to at least 1. */
-    it('setMaxBreadcrumbCount_defaultUnset_minClampOne', 0, () => {
-      const cfg: TestableCountlyConfig = new TestableCountlyConfig(ctx(), 'https://x', 'k');
       expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertNull();
-      cfg.sdkInternalLimits.setMaxBreadcrumbCount(40);
-      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(40);
-      cfg.sdkInternalLimits.setMaxBreadcrumbCount(0);
+      cfg.sdkInternalLimits.setMaxKeyLength(1).setMaxBreadcrumbCount(1);
+      expect(cfg.sdkInternalLimits.maxKeyLength).assertEqual(1);
       expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(1);
-      cfg.sdkInternalLimits.setMaxBreadcrumbCount(-5);
-      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(1);
-      cfg.sdkInternalLimits.setMaxBreadcrumbCount(NaN);
-      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(1);
+      cfg.sdkInternalLimits.setMaxKeyLength(40).setMaxBreadcrumbCount(20);
+      for (let i = 0; i < invalid.length; i++) {
+        cfg.sdkInternalLimits.setMaxKeyLength(invalid[i]).setMaxBreadcrumbCount(invalid[i]);
+      }
+      expect(cfg.sdkInternalLimits.maxKeyLength).assertEqual(40);
+      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(20);
     });
 
     /** SessionsConfig.setUpdateIntervalSec clamps to at least 1. */

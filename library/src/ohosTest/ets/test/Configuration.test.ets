@@ -4,7 +4,7 @@ import { FilterList } from '../../../main/ets/internal/ServerConfig';
 import { CountlyInstance } from '../../../main/ets/CountlyInstance';
 import { CountlyConfig } from '../../../main/ets/CountlyConfig';
 import { Logger } from '../../../main/ets/internal/Logger';
-import { SegmentationMap } from '../../../main/ets/types/Types';
+import { LogLevel, SegmentationMap } from '../../../main/ets/types/Types';
 import common from '@ohos.app.ability.common';
 import { InMemoryStorage } from './doubles/InMemoryStorage';
 import { FakeNetwork, RecordedCall } from './doubles/FakeNetwork';
@@ -183,6 +183,23 @@ export default function configurationTest() {
       await flushTick(120);
       expect(withoutLkl.instance.config.serverConfig.eventQueueSize).assertEqual(12);
       expect(withoutLkl.instance.config.limits.maxKeyLength).assertEqual(20);
+    });
+
+    it('sdkInternalLimits_invalidFieldValue_defaultStaysWithWarning', 0, async () => {
+      const invalid: number[] = [-1, 0, NaN, Infinity, 2.5];
+      for (let i = 0; i < invalid.length; i++) {
+        const warnings: string[] = [];
+        const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+          cfg.sdkInternalLimits.maxKeyLength = invalid[i];
+          cfg.sdkInternalLimits.maxBreadcrumbCount = invalid[i];
+          cfg.logging.setListener((message: string, level: LogLevel): void => {
+            if (level === LogLevel.WARNING && message.indexOf('sdkInternalLimits') !== -1) warnings.push(message);
+          });
+        });
+        expect(h.instance.config.limits.maxKeyLength).assertEqual(128);
+        expect(h.instance.config.limits.maxBreadcrumbCount).assertEqual(100);
+        expect(warnings.length).assertEqual(2);
+      }
     });
 
     it('sdkInternalLimits_setMaxBreadcrumbCount_replacesDefault_belowBehaviorSettings', 0, async () => {

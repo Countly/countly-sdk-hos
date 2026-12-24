@@ -1,4 +1,5 @@
 import common from '@ohos.app.ability.common';
+import { Limits } from './internal/Limits';
 import { Utils } from './internal/Utils';
 import {
   LogLevel,
@@ -190,28 +191,30 @@ export class SdkInternalLimitsConfig {
    * Set the maximum length of the keys the SDK records: event keys, view
    * names, segmentation keys, custom user property keys and the keys of
    * custom user property modifiers. Longer keys are truncated. The default
-   * is 128; a value below 1 is raised to 1.
+   * is 128. Only a whole number of at least 1 is accepted, any other value
+   * is ignored with a warning.
    */
   public setMaxKeyLength(maxKeyLength: number): SdkInternalLimitsConfig {
-    if (maxKeyLength < 1) {
-      console.warn(`[Countly] SdkInternalLimitsConfig setMaxKeyLength, ${maxKeyLength} is less than 1, using 1`);
+    if (!Limits.isValid(maxKeyLength)) {
+      console.warn(`[Countly] SdkInternalLimitsConfig setMaxKeyLength, ${maxKeyLength} is not a whole number of at least 1, ignored`);
+      return this;
     }
-    this.maxKeyLength = Math.max(1, maxKeyLength);
+    this.maxKeyLength = maxKeyLength;
     return this;
   }
 
   /**
    * Set how many crash breadcrumbs are kept for the next crash report. When a
    * new breadcrumb goes over the limit, the oldest one is removed first. The
-   * default is 100; a value below 1, or NaN, is raised to 1.
+   * default is 100. Only a whole number of at least 1 is accepted, any other
+   * value is ignored with a warning.
    */
   public setMaxBreadcrumbCount(maxBreadcrumbCount: number): SdkInternalLimitsConfig {
-    // NaN would turn the cap off and let the breadcrumb list grow without limit.
-    const invalid: boolean = Number.isNaN(maxBreadcrumbCount) || maxBreadcrumbCount < 1;
-    if (invalid) {
-      console.warn(`[Countly] SdkInternalLimitsConfig setMaxBreadcrumbCount, ${maxBreadcrumbCount} is not a number of 1 or more, using 1`);
+    if (!Limits.isValid(maxBreadcrumbCount)) {
+      console.warn(`[Countly] SdkInternalLimitsConfig setMaxBreadcrumbCount, ${maxBreadcrumbCount} is not a whole number of at least 1, ignored`);
+      return this;
     }
-    this.maxBreadcrumbCount = invalid ? 1 : maxBreadcrumbCount;
+    this.maxBreadcrumbCount = maxBreadcrumbCount;
     return this;
   }
 }

@@ -1,5 +1,6 @@
 import { CountlyConfig } from './CountlyConfig';
 import { InternalConfig } from './internal/InternalConfig';
+import { Limits } from './internal/Limits';
 import { Storage } from './internal/Storage';
 import { Network } from './internal/Network';
 import { SdkCore } from './internal/SdkCore';
@@ -191,10 +192,10 @@ export class CountlyInstance implements SdkCore {
     this.config.requestDropAgeHours = countlyConfig.network.requestDropAgeHours;
     this.config.parameterTamperingSalt = countlyConfig.network.parameterTamperingSalt;
     this.config.backoffEnabled = !countlyConfig.network.backoffDisabled;
-    const devMaxKeyLength: number | null = countlyConfig.sdkInternalLimits.maxKeyLength;
-    if (devMaxKeyLength !== null) this.config.limits.maxKeyLength = devMaxKeyLength;
-    const devMaxBreadcrumbCount: number | null = countlyConfig.sdkInternalLimits.maxBreadcrumbCount;
-    if (devMaxBreadcrumbCount !== null) this.config.limits.maxBreadcrumbCount = devMaxBreadcrumbCount;
+    // The fields are public, so a value can get here without the check of its setter.
+    const limits: Limits = this.config.limits;
+    limits.maxKeyLength = this.configuredLimit('maxKeyLength', countlyConfig.sdkInternalLimits.maxKeyLength, limits.maxKeyLength);
+    limits.maxBreadcrumbCount = this.configuredLimit('maxBreadcrumbCount', countlyConfig.sdkInternalLimits.maxBreadcrumbCount, limits.maxBreadcrumbCount);
 
     this.config.manualSessionControl = countlyConfig.sessions.manualControl;
     this.config.manualSessionHybridMode = countlyConfig.sessions.manualHybridMode;
@@ -664,6 +665,14 @@ export class CountlyInstance implements SdkCore {
       this.captureRejection(`${lm.label}.onConsentChanged`, lm.module.onConsentChanged(added, removed, source))
     );
     await Promise.all(promises);
+  }
+
+  /** The limit the config sets, or `current` when it sets none. An invalid one is ignored with a warning. */
+  private configuredLimit(name: string, configured: number | null, current: number): number {
+    if (configured === null) return current;
+    if (Limits.isValid(configured)) return configured;
+    this.config.logger.w(`init, sdkInternalLimits.${name}, ${configured} is not a whole number of at least 1, ignored`);
+    return current;
   }
 
   /**
