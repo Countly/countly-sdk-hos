@@ -120,7 +120,7 @@ export class ModuleUserProfile extends ModuleBase {
         this.config.logger.w(`[ModuleUserProfile] setProperties, null value for '${key}', ignored`);
         continue;
       }
-      if (typeof value === 'number' && !Number.isFinite(value)) {
+      if (holdsNonFiniteNumber(value)) {
         this.config.logger.w(`[ModuleUserProfile] setProperties, the value for '${key}' is not a finite number, ignored`);
         continue;
       }
@@ -140,7 +140,9 @@ export class ModuleUserProfile extends ModuleBase {
     if (modified) this.saveBeforeDifferentChange();
     for (let i = 0; i < accepted.length; i++) {
       const key: string = accepted[i];
-      const value: SegmentationValue = data[key];
+      const given: SegmentationValue = data[key];
+      // A copy, because the app can change its array before the save.
+      const value: SegmentationValue = Array.isArray(given) ? (given as string[]).slice() : given;
       if (PREDEFINED_KEYS.indexOf(key) !== -1) {
         if (typeof value === 'string') {
           const maxLen: number = key === 'picture' ? PICTURE_MAX_LEN : this.config.limits.maxValueSize;
@@ -426,6 +428,12 @@ export class ModuleUserProfile extends ModuleBase {
     this.config.logger.d(`[ModuleUserProfile] ${caller}, dropped ${dropCount} oldest key(s) to fit upcl=${limit}`);
   }
 
+}
+
+/** Whether the value is, or is an array that holds, a number JSON cannot carry (NaN, Infinity). */
+function holdsNonFiniteNumber(value: SegmentationValue): boolean {
+  const values: Object[] = Array.isArray(value) ? value as Object[] : [value as Object];
+  return values.some((one: Object): boolean => typeof one === 'number' && !Number.isFinite(one));
 }
 
 /**

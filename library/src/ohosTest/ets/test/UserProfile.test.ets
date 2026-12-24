@@ -2183,6 +2183,29 @@ export default function userProfileTest() {
       await saved;
     });
 
+    it('arrayValue_changedByTheAppAfterTheCall_isSentAsGiven', 0, async () => {
+      const h: Harness = await buildHarness();
+      const tags: string[] = ['a'];
+      h.instance.userProfile.setProperty('tags', tags);
+      tags.push('b');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"tags":["a"]}}]');
+    });
+
+    it('arrayWithANonFiniteNumber_ignoredWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      const scores: number[] = [1, Number.NaN, 2];
+      const levels: number[] = [1, 2];
+      const props: SegmentationMap = { 'scores': scores, 'levels': levels };
+      h.instance.userProfile.setProperties(props);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"levels":[1,2]}}]');
+      expect(warnings.length).assertEqual(1);
+    });
+
     it('save_eventsRecordedWhileOthersAreStored_goFirst', 0, async () => {
       const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.events.setQueueSizeToSend(2); });
       h.storage.queueWriteDelayMs = 30;
