@@ -113,6 +113,35 @@ export default function crashesTest() {
         .assertEqual(JSON.stringify(['old consent\nother consent removed', 'new consent']));
     });
 
+    it('breadcrumbs_everyCrashStartsWithAnEmptyTrail', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.crashes.setGlobalCrashFilterCallback((crash: CrashData): boolean => crash.stackTrace.indexOf('dropped') !== -1);
+      });
+      h.instance.crashes.addCrashBreadcrumb('login');
+      await h.instance.crashes.recordHandledException(new Error('first'), null);
+      h.instance.crashes.addCrashBreadcrumb('cart');
+      await h.instance.crashes.recordHandledException(new Error('dropped'), null);
+      h.instance.crashes.addCrashBreadcrumb('settings');
+      await h.instance.crashes.recordHandledException(new Error('second'), null);
+      await h.instance.crashes.recordHandledException(new Error('third'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h))).assertEqual(JSON.stringify(['login', 'settings', '']));
+    });
+
+    it('breadcrumbs_addedAfterTheRecordCall_goToTheNextCrash', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sdkInternalLimits.setMaxBreadcrumbCount(2); });
+      h.instance.crashes.addCrashBreadcrumb('open cart');
+      h.instance.crashes.addCrashBreadcrumb('press pay');
+      const recorded: Promise<void> = h.instance.crashes.recordHandledException(new Error('first'), null);
+      h.instance.crashes.addCrashBreadcrumb('show error');
+      h.instance.crashes.addCrashBreadcrumb('back to home');
+      await recorded;
+      await h.instance.crashes.recordHandledException(new Error('second'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h)))
+        .assertEqual(JSON.stringify(['open cart\npress pay', 'show error\nback to home']));
+    });
+
     it('filter_canDropCrash', 0, async () => {
       const h: Harness = await buildHarness((cfg) => {
         cfg.crashes.setGlobalCrashFilterCallback((_crash: CrashData) => true);

@@ -269,6 +269,9 @@ export class ModuleCrashes extends ModuleBase {
       this.config.logger.healthCode('w700', 'crashes');
       return;
     }
+    // Taken before the first await: a breadcrumb added from now on belongs to the next crash.
+    const breadcrumbs: string[] = this.breadcrumbs;
+    this.breadcrumbs = [];
 
     // Build stack trace string. Primary stack first, then (if enabled) any
     // Worker/background stacks the integrator provided. Per-thread line cap
@@ -333,7 +336,7 @@ export class ModuleCrashes extends ModuleBase {
 
     const crashData: CrashData = new CrashData(
       stack,
-      this.breadcrumbs.slice(),
+      breadcrumbs,
       sanitizedSeg,
       metrics,
       fatal
