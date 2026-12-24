@@ -408,7 +408,7 @@ function isStoredAsText(value: number): boolean {
 /**
  * Combines `value` into a pending modifier of the same operator, as the SDK
  * development guide defines. Returns false, leaving it unchanged, when the
- * combined number would not be finite or would exceed MAX_COMBINED_NUMBER.
+ * sum or product would not be finite or would exceed MAX_COMBINED_NUMBER.
  */
 function combineInto(pending: PendingModifier, value: number | string): boolean {
   if (Array.isArray(pending.value)) {
@@ -418,14 +418,11 @@ function combineInto(pending: PendingModifier, value: number | string): boolean 
   if (pending.op === '$setOnce') return true;
   const current: number = pending.value as number;
   const next: number = value as number;
-  let combined: number;
-  switch (pending.op) {
-    case '$inc': combined = current + next; break;
-    case '$mul': combined = current * next; break;
-    case '$max': combined = Math.max(current, next); break;
-    case '$min': combined = Math.min(current, next); break;
-    default: return false;
+  if (pending.op === '$max' || pending.op === '$min') {
+    pending.value = pending.op === '$max' ? Math.max(current, next) : Math.min(current, next);
+    return true;
   }
+  const combined: number = pending.op === '$inc' ? current + next : current * next;
   if (!Number.isFinite(combined) || Math.abs(combined) > MAX_COMBINED_NUMBER) return false;
   pending.value = combined;
   return true;

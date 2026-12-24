@@ -2060,6 +2060,19 @@ export default function userProfileTest() {
       assertWireOrder(h.network.calls, ['events=', 'events=', 'user_details=']);
     });
 
+    it('combine_saveMaxAndSaveMinOfLongNumbers_staysOneRequest', 0, async () => {
+      const h: Harness = await buildHarness();
+      const times: number[] = [1766534400000001, 1766534400000002, 1766534400000000];
+      for (let i = 0; i < times.length; i++) {
+        h.instance.userProfile.saveMax('last', times[i]);
+        h.instance.userProfile.saveMin('first', times[i]);
+      }
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h)))
+        .assertEqual('[{"custom":{"last":{"$max":1766534400000002},"first":{"$min":1766534400000000}}}]');
+    });
+
     it('propertiesNamedLikeObjectMembers_areOrdinaryProperties', 0, async () => {
       const h: Harness = await buildHarness();
       h.instance.userProfile.setProperty('plan', 'gold');
