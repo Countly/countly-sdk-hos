@@ -2206,6 +2206,30 @@ export default function userProfileTest() {
       expect(warnings.length).assertEqual(1);
     });
 
+    it('modifiers_emptyName_ignoredWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      h.instance.userProfile.increment('');
+      h.instance.userProfile.push('', 'x');
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(allUserDetails(h).length).assertEqual(0);
+      expect(warnings.length).assertEqual(2);
+    });
+
+    it('ignoredNamesAndValues_areCountedForTheHealthCheck', 0, async () => {
+      const h: Harness = await buildHarness();
+      const codes: string[] = [];
+      h.logger.setHealthCodeListener((code: string): void => { codes.push(code); });
+      const props: SegmentationMap = { '': 'v', 'none': null, 'score': Number.NaN };
+      h.instance.userProfile.setProperties(props);
+      h.instance.userProfile.setProperty('', 'v');
+      h.instance.userProfile.increment('');
+      h.instance.userProfile.incrementBy('points', Number.NaN);
+      h.instance.userProfile.setProperty('plan', 'pro');
+      expect(codes.join(',')).assertEqual('w700,w700,w700,w700,w700,w700');
+    });
+
     it('save_eventsRecordedWhileOthersAreStored_goFirst', 0, async () => {
       const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.events.setQueueSizeToSend(2); });
       h.storage.queueWriteDelayMs = 30;

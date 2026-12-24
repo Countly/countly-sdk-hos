@@ -95,7 +95,7 @@ export class ModuleUserProfile extends ModuleBase {
   public setProperty(key: string, value: SegmentationValue): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'setProperty')) return;
     if (Utils.isNullOrEmpty(key)) {
-      this.config.logger.w('[ModuleUserProfile] setProperty, empty key, ignored');
+      this.warnInvalid('setProperty, empty key');
       return;
     }
     const one: SegmentationMap = {};
@@ -113,15 +113,15 @@ export class ModuleUserProfile extends ModuleBase {
       const key: string = keys[i];
       const value: SegmentationValue = data[key];
       if (key.length === 0) {
-        this.config.logger.w('[ModuleUserProfile] setProperties, empty key, ignored');
+        this.warnInvalid('setProperties, empty key');
         continue;
       }
       if (value === null || value === undefined) {
-        this.config.logger.w(`[ModuleUserProfile] setProperties, null value for '${key}', ignored`);
+        this.warnInvalid(`setProperties, null value for '${key}'`);
         continue;
       }
       if (holdsNonFiniteNumber(value)) {
-        this.config.logger.w(`[ModuleUserProfile] setProperties, the value for '${key}' is not a finite number, ignored`);
+        this.warnInvalid(`setProperties, the value for '${key}' is not a finite number`);
         continue;
       }
       // SDK Behavior Settings user-property filter (upb/upw). Predefined
@@ -367,8 +367,12 @@ export class ModuleUserProfile extends ModuleBase {
    * is saved first.
    */
   private addModifier(modName: string, key: string, value: number | string): void {
-    if (Utils.isNullOrEmpty(key)) return;
-    if (this.rejectWithoutConsent(modName) || this.rejectInvalidValue(modName, key, value)) return;
+    if (this.rejectWithoutConsent(modName)) return;
+    if (Utils.isNullOrEmpty(key)) {
+      this.warnInvalid(`${modName}, empty key`);
+      return;
+    }
+    if (this.rejectInvalidValue(modName, key, value)) return;
     if (!ListingFilters.applyUserPropertyFilter(key, this.config.serverConfig)) {
       this.config.logger.d(`[ModuleUserProfile] addModifier, '${key}' filtered out by user-property filter, ignored`);
       return;
@@ -399,8 +403,14 @@ export class ModuleUserProfile extends ModuleBase {
       problem = 'the number is too long for the server';
     }
     if (problem === '') return false;
-    this.config.logger.w(`[ModuleUserProfile] ${modName} for '${key}', ${problem}, ignored`);
+    this.warnInvalid(`${modName} for '${key}', ${problem}`);
     return true;
+  }
+
+  /** Logs that a call or a value is ignored, and counts it for the health check. */
+  private warnInvalid(what: string): void {
+    this.config.logger.w(`[ModuleUserProfile] ${what}, ignored`);
+    this.config.logger.healthCode('w700');
   }
 
   /**
