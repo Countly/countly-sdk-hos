@@ -39,6 +39,7 @@
 * Mitigated an issue where the user properties given in the config were sent only with the next event, session or save.
 * Mitigated an issue where "countly.stop()" lost user property changes that were not saved yet, events the app did not wait for, and events recorded while others were being stored.
 * Mitigated an issue where "countly.halt()" could still send waiting data, or store it again after the wipe, so that the next start sent it.
+* Mitigated an issue where events collected in unknown consent mode could be sent after all consents were refused.
 
 ## 26.1.0
 

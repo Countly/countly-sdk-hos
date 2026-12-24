@@ -880,7 +880,10 @@ export class CountlyInstance implements SdkCore {
     // granted" state, so it must not see the cleanup either. The
     // coalesced revocation snapshot timer scheduled above is NOT touched
     // by queue.clear(), it stays pending and is flushed explicitly next.
-    this.config.logger.i('removeConsentAll, clearing buffered request queue');
+    this.config.logger.i('removeConsentAll, clearing buffered events and request queue');
+    // An event can still wait for a user profile save; it has to be in the queue to be erased with it.
+    await this.saveUserProfileIfPending();
+    this.eventsModule.clearEventQueue();
     await this.requestQueue.clear();
     this.config.logger.i('removeConsentAll, buffered queue cleared');
     // Ship the revocation snapshot. This is the ONLY wire request the

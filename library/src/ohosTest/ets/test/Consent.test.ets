@@ -411,6 +411,25 @@ export default function consentTest() {
       expect(h.instance.consent.checkAllConsent()).assertFalse();
     });
 
+    it('unknownConsentMode_removeConsentAll_erasesEventsThatWaitInMemory', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => {
+        cfg.consent.enableUnknownConsentMode();
+        cfg.sessions.enableManualControl();
+      });
+      await h.instance.events.recordEvent('secret_first');
+      h.instance.userProfile.setProperty('plan', 'pro');
+      const recorded: Promise<void> = h.instance.events.recordEvent('secret_second');
+      h.instance.consent.removeConsentAll();
+      await recorded;
+      await flushTick(200);
+      await h.instance.userProfile.save();
+      await h.instance.flushEvents();
+      await flushTick(60);
+      expect(h.network.findCallsWithParam('consent=').length).assertEqual(1);
+      expect(h.network.findCallsWithParam('secret').length).assertEqual(0);
+      expect(h.network.findCallsWithParam('user_details=').length).assertEqual(0);
+    });
+
     // giveConsentAll from UCM: "network calls can start", unsilence the
     // transport, resume the queue, and the data buffered during the unknown
     // phase drains naturally to the server. Instance keeps running.
