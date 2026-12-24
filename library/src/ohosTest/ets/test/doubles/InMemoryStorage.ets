@@ -9,6 +9,8 @@ import { Storage } from '../../../../main/ets/internal/Storage';
  */
 export class InMemoryStorage extends Storage {
   private values: Map<string, string> = new Map();
+  /** How long storing the request queue takes, so a test can act while it is written. */
+  public queueWriteDelayMs: number = 0;
 
   constructor(logger: Logger, appKey: string) {
     super(logger, appKey);
@@ -26,6 +28,13 @@ export class InMemoryStorage extends Storage {
   public override async setString(key: string, value: string): Promise<boolean> {
     this.values.set(key, value);
     return true;
+  }
+
+  public override async saveRequestQueue(queue: string[]): Promise<boolean> {
+    if (this.queueWriteDelayMs > 0) {
+      await new Promise<void>((resolve: () => void) => setTimeout(() => resolve(), this.queueWriteDelayMs));
+    }
+    return await super.saveRequestQueue(queue);
   }
 
   public override async remove(key: string): Promise<boolean> {

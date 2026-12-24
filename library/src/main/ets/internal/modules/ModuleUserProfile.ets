@@ -250,9 +250,8 @@ export class ModuleUserProfile extends ModuleBase {
       return;
     }
     if (includePending && this.pending) requests.push(this.takePendingChanges());
-    for (let i = 0; i < requests.length; i++) {
-      await this.enqueueUserDetails(requests[i]);
-    }
+    // All at once: while one of them waits for the storage, a device ID change could reach the later ones.
+    await Promise.all(requests.map((userDetails: Record<string, Object | null>): Promise<void> => this.enqueueUserDetails(userDetails)));
   }
 
   /**

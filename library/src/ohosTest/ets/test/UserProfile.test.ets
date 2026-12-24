@@ -89,6 +89,36 @@ function scUP_expectUserDataModifiers(ud: Record<string, Object>, expectedA: str
   expect(pull[0]).assertEqual('morning');
 }
 
+/** Changes the device ID while the first of two waiting saves is being stored. Both belong to the old user. */
+async function changeIdWhileSaving(merge: boolean): Promise<void> {
+  // Manual sessions and only this consent, so the change itself stores no request before the new ID is set.
+  const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+    cfg.sessions.enableManualControl();
+    cfg.consent.setRequiresConsent(true);
+  });
+  h.instance.consentModule.giveConsent(['users']);
+  await flushTick();
+  const oldId: string = h.instance.deviceId.getID();
+  h.storage.queueWriteDelayMs = 30;
+  const saved: Promise<void> = h.instance.userProfile.save();
+  h.instance.userProfile.increment('a');
+  h.instance.userProfile.setProperty('a', '5');
+  await flushTick(10);
+  if (merge) {
+    await h.instance.deviceId.changeWithMerge('next_user');
+  } else {
+    await h.instance.deviceId.changeWithoutMerge('next_user');
+  }
+  await saved;
+  await flushTick(200);
+  const calls: RecordedCall[] = h.network.findCallsWithParam('user_details=');
+  expect(calls.length).assertEqual(2);
+  expect(JSON.stringify(parseUserDetails(calls[0].data))).assertEqual('{"custom":{"a":{"$inc":1}}}');
+  expect(JSON.stringify(parseUserDetails(calls[1].data))).assertEqual('{"custom":{"a":"5"}}');
+  expect(parseQueryParams(calls[0].data)['device_id']).assertEqual(oldId);
+  expect(parseQueryParams(calls[1].data)['device_id']).assertEqual(oldId);
+}
+
 export default function userProfileTest() {
   describe('UserProfileTest', () => {
     afterEach((): void => { try { assertAllRecordedCallsValid(); } finally { clearTestHarnesses(); } });
@@ -1848,6 +1878,14 @@ export default function userProfileTest() {
       expect(uds.length).assertEqual(2);
       expect(JSON.stringify(uds[0])).assertEqual('{"custom":{"a":{"$inc":1}}}');
       expect(JSON.stringify(uds[1])).assertEqual('{"custom":{"a":"5"}}');
+    });
+
+    it('settledSave_changeWithoutMergeWhileItIsStored_keepsOldDeviceId', 0, async () => {
+      await changeIdWhileSaving(false);
+    });
+
+    it('settledSave_changeWithMergeWhileItIsStored_keepsOldDeviceId', 0, async () => {
+      await changeIdWhileSaving(true);
     });
 
     it('nonFiniteNumbers_refusedWithWarning', 0, async () => {
