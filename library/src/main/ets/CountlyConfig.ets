@@ -184,6 +184,7 @@ export class EventsConfig {
  */
 export class SdkInternalLimitsConfig {
   public maxKeyLength: number | null = null;
+  public maxBreadcrumbCount: number | null = null;
 
   /**
    * Set the maximum length of the keys the SDK records: event keys, view
@@ -196,6 +197,21 @@ export class SdkInternalLimitsConfig {
       console.warn(`[Countly] SdkInternalLimitsConfig setMaxKeyLength, ${maxKeyLength} is less than 1, using 1`);
     }
     this.maxKeyLength = Math.max(1, maxKeyLength);
+    return this;
+  }
+
+  /**
+   * Set how many crash breadcrumbs are kept for the next crash report. When a
+   * new breadcrumb goes over the limit, the oldest one is removed first. The
+   * default is 100; a value below 1, or NaN, is raised to 1.
+   */
+  public setMaxBreadcrumbCount(maxBreadcrumbCount: number): SdkInternalLimitsConfig {
+    // NaN would turn the cap off and let the breadcrumb list grow without limit.
+    const invalid: boolean = Number.isNaN(maxBreadcrumbCount) || maxBreadcrumbCount < 1;
+    if (invalid) {
+      console.warn(`[Countly] SdkInternalLimitsConfig setMaxBreadcrumbCount, ${maxBreadcrumbCount} is not a number of 1 or more, using 1`);
+    }
+    this.maxBreadcrumbCount = invalid ? 1 : maxBreadcrumbCount;
     return this;
   }
 }

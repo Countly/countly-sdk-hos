@@ -185,6 +185,45 @@ export default function configurationTest() {
       expect(withoutLkl.instance.config.limits.maxKeyLength).assertEqual(20);
     });
 
+    it('sdkInternalLimits_setMaxBreadcrumbCount_replacesDefault_belowBehaviorSettings', 0, async () => {
+      // Precedence: SDK default (100) < integrator setter < dev-supplied SBS.
+      const plain: Harness = await buildHarness();
+      expect(plain.instance.config.limits.maxBreadcrumbCount).assertEqual(100);
+
+      const devSet: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxBreadcrumbCount(20);
+      });
+      expect(devSet.instance.config.limits.maxBreadcrumbCount).assertEqual(20);
+
+      const inner: Record<string, Object> = { 'lbc': 32 };
+      const overridden: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxBreadcrumbCount(20);
+        cfg.setSDKBehaviorSettings(buildSbsBody(inner));
+      });
+      expect(overridden.instance.config.limits.maxBreadcrumbCount).assertEqual(32);
+    });
+
+    it('sdkInternalLimits_setMaxBreadcrumbCount_serverResponseOverrides', 0, async () => {
+      // A server response carrying lbc replaces the integrator value; one
+      // without lbc leaves it in place.
+      const withLbc: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxBreadcrumbCount(20);
+      }, (network: FakeNetwork) => {
+        network.nextBody = buildSbsBody({ 'lbc': 8 });
+      });
+      await flushTick(120);
+      expect(withLbc.instance.config.limits.maxBreadcrumbCount).assertEqual(8);
+
+      const withoutLbc: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxBreadcrumbCount(20);
+      }, (network: FakeNetwork) => {
+        network.nextBody = buildSbsBody({ 'eqs': 12 });
+      });
+      await flushTick(120);
+      expect(withoutLbc.instance.config.serverConfig.eventQueueSize).assertEqual(12);
+      expect(withoutLbc.instance.config.limits.maxBreadcrumbCount).assertEqual(20);
+    });
+
     it('setSDKBehaviorSettings_invalidJSON_ignored', 0, async () => {
       // Malformed JSON must not throw and must leave defaults intact. The
       // module logs a warning, assertion is on the user-visible behavior.

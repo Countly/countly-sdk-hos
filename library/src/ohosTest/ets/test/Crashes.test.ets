@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect } from '@ohos/hypium';
-import { buildHarness, flushTick, Harness, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder } from './TestHelpers';
+import { buildHarness, flushTick, Harness, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder, parseQueryParams, TestableCountlyConfig } from './TestHelpers';
+import { RecordedCall } from './doubles/FakeNetwork';
 import { CrashData, SegmentationMap, ThreadStackEntry } from '../../../main/ets/types/Types';
 
 class TestThreadStack implements ThreadStackEntry {
@@ -64,6 +65,21 @@ export default function crashesTest() {
       const call = h.network.findCallsWithParam('crash=')[0];
       // bc-0 should be dropped; bc-149 should be present.
       expect(call.data.indexOf('bc-149') !== -1).assertTrue();
+    });
+
+    it('sdkInternalLimits_setMaxBreadcrumbCount_oldestDroppedFromCrashReport', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxBreadcrumbCount(2);
+      });
+      h.instance.crashes.addCrashBreadcrumb('bc-1');
+      h.instance.crashes.addCrashBreadcrumb('bc-2');
+      h.instance.crashes.addCrashBreadcrumb('bc-3');
+      await h.instance.crashes.recordHandledException(new Error('err'), null);
+      await flushTick(60);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('crash=');
+      expect(calls.length).assertEqual(1);
+      const crash: Record<string, Object> = JSON.parse(parseQueryParams(calls[0].data)['crash']) as Record<string, Object>;
+      expect(crash['_logs'] as string).assertEqual('bc-2\nbc-3');
     });
 
     it('filter_canDropCrash', 0, async () => {

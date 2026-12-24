@@ -244,6 +244,20 @@ export default function countlyConfigTest() {
       expect(cfg.sdkInternalLimits.maxKeyLength).assertEqual(1);
     });
 
+    /** SdkInternalLimitsConfig.setMaxBreadcrumbCount is unset by default, stores the value, and clamps to at least 1. */
+    it('setMaxBreadcrumbCount_defaultUnset_minClampOne', 0, () => {
+      const cfg: TestableCountlyConfig = new TestableCountlyConfig(ctx(), 'https://x', 'k');
+      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertNull();
+      cfg.sdkInternalLimits.setMaxBreadcrumbCount(40);
+      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(40);
+      cfg.sdkInternalLimits.setMaxBreadcrumbCount(0);
+      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(1);
+      cfg.sdkInternalLimits.setMaxBreadcrumbCount(-5);
+      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(1);
+      cfg.sdkInternalLimits.setMaxBreadcrumbCount(NaN);
+      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(1);
+    });
+
     /** SessionsConfig.setUpdateIntervalSec clamps to at least 1. */
     it('setUpdateIntervalSec_minClampOne', 0, () => {
       const cfg: TestableCountlyConfig = new TestableCountlyConfig(ctx(), 'https://x', 'k');

@@ -193,6 +193,8 @@ export class CountlyInstance implements SdkCore {
     this.config.backoffEnabled = !countlyConfig.network.backoffDisabled;
     const devMaxKeyLength: number | null = countlyConfig.sdkInternalLimits.maxKeyLength;
     if (devMaxKeyLength !== null) this.config.limits.maxKeyLength = devMaxKeyLength;
+    const devMaxBreadcrumbCount: number | null = countlyConfig.sdkInternalLimits.maxBreadcrumbCount;
+    if (devMaxBreadcrumbCount !== null) this.config.limits.maxBreadcrumbCount = devMaxBreadcrumbCount;
 
     this.config.manualSessionControl = countlyConfig.sessions.manualControl;
     this.config.manualSessionHybridMode = countlyConfig.sessions.manualHybridMode;

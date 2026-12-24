@@ -1,6 +1,7 @@
 ## XX.XX.XX
 
 * Added "CountlyConfig.sdkInternalLimits.setMaxKeyLength(maxKeyLength)" to limit the length of event keys, view names, segmentation keys and custom user property keys. Longer keys are truncated. The default stays 128, and the key length limit of the SDK Behavior Settings overrides it.
+* Added "CountlyConfig.sdkInternalLimits.setMaxBreadcrumbCount(maxBreadcrumbCount)" to limit how many crash breadcrumbs are kept. When the limit is reached, the oldest breadcrumb is removed. The default stays 100, and the breadcrumb count limit of the SDK Behavior Settings overrides it.
 * Added method usage and log codes to the SDK health check.
 * Log lines now use the levels of the SDK development guide.
 * Offline mode now follows the SDK development guide: data is recorded under the placeholder device ID "CLYTemporaryDeviceID" and nothing is sent until offline mode ends. Start in it with "CountlyConfig.deviceId.enableOfflineMode()", and enter or leave it with "countly.deviceId.enableOfflineMode()" and "countly.deviceId.disableOfflineMode(deviceId)".
