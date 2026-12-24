@@ -32,6 +32,7 @@
 * Mitigated an issue where calling "Countly.initShared" or "Countly.createInstance" again ignored the new config without a warning.
 * Mitigated an issue where user property modifiers ("increment", "incrementBy", "multiply", "saveMax", "saveMin", "setOnce", "push", "pushUnique" and "pull") did not change the property. They are now sent under the property they modify.
 * Mitigated an issue where repeating a user property modifier on a property before a save kept only the last value. Increments now add up, multiplications multiply, "saveMax" keeps the highest value, "saveMin" the lowest, "setOnce" the first, and "push", "pushUnique" and "pull" collect every value in call order. A different change to a property with a pending change saves the pending changes first, and a modifier value that is not a finite number is ignored with a warning.
+* Mitigated an issue where events recorded while other events were being stored were sent after user properties changed later, and after "changeWithoutMerge" under the new device ID.
 
 ## 26.1.0
 

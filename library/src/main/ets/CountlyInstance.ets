@@ -616,7 +616,7 @@ export class CountlyInstance implements SdkCore {
   }
 
   public async flushEvents(): Promise<void> {
-    await this.eventsModule.flushEventQueue();
+    await this.eventsModule.flushAllEvents();
   }
 
   public hasPendingEvents(): boolean {

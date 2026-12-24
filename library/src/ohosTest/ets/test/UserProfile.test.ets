@@ -1908,6 +1908,21 @@ export default function userProfileTest() {
       expect(warnings.filter((m: string) => m.indexOf('[ModuleUserProfile]') !== -1 && m.indexOf('finite') !== -1).length).assertEqual(4);
     });
 
+    it('save_eventsRecordedWhileOthersAreStored_goFirst', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.events.setQueueSizeToSend(2); });
+      h.storage.queueWriteDelayMs = 30;
+      await h.instance.events.recordEvent('e1');
+      const recorded: Promise<void> = h.instance.events.recordEvent('e2');
+      await flushTick(5);
+      await h.instance.events.recordEvent('e3');
+      h.instance.userProfile.setProperty('x', 1);
+      await h.instance.userProfile.save();
+      await recorded;
+      await flushTick(200);
+      expect(h.network.findCallsWithParam('events=').length).assertEqual(2);
+      assertWireOrder(h.network.calls, ['events=', 'events=', 'user_details=']);
+    });
+
     it('userProfileWireOrder_consentBeforeBeginSessionBeforeUserDetails', 0, async () => {
       const h: Harness = await buildHarness((cfg) => {
         cfg.consent.setRequiresConsent(true).giveAll();

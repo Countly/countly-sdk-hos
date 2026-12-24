@@ -785,6 +785,26 @@ export default function deviceIdTest() {
       await instance.stop();
     });
 
+    it('changeWithoutMerge_eventRecordedWhileOthersAreStored_keepsOldDeviceId', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => {
+        cfg.deviceId.setId('old_user');
+        cfg.events.setQueueSizeToSend(2);
+      });
+      h.storage.queueWriteDelayMs = 30;
+      await h.instance.events.recordEvent('e1');
+      const recorded: Promise<void> = h.instance.events.recordEvent('e2');
+      await flushTick(5);
+      await h.instance.events.recordEvent('e3');
+      await h.instance.deviceId.changeWithoutMerge('new_user');
+      await recorded;
+      await h.instance.flushEvents();
+      await flushTick(200);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('events=');
+      expect(calls.length).assertEqual(2);
+      expect(calls[1].data.indexOf('e3') !== -1).assertTrue();
+      expect(calls[1].data.indexOf('device_id=old_user') !== -1).assertTrue();
+    });
+
     it('placeholderLeftInQueue_isSentUnderCurrentIdAtNextInit', 0, async () => {
       const first: Harness = await buildHarness((cfg) => { cfg.deviceId.setId('queue_owner'); });
       first.instance.requestQueue.pause();
