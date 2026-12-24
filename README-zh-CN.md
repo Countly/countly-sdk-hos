@@ -139,7 +139,7 @@ export default class EntryAbility extends UIAbility {
 
 ### 配置项
 
-`CountlyConfig` 通过**分组子配置**(`config.logging`、`config.consent`、`config.network`、`config.deviceId`、`config.location`、`config.crashes`、`config.views`、`config.sessions`、`config.events`、`config.userProfile`、`config.remoteConfig`、`config.experimental`)暴露链式 setter。`CountlyConfig` 顶层方法仅有 `setAppVersion`、`setMetricOverride`、`setSDKBehaviorSettings`、`disableSDKBehaviorSettingsUpdates`。
+`CountlyConfig` 通过**分组子配置**(`config.logging`、`config.consent`、`config.network`、`config.deviceId`、`config.location`、`config.crashes`、`config.views`、`config.sessions`、`config.events`、`config.userProfile`、`config.remoteConfig`、`config.sdkInternalLimits`、`config.experimental`)暴露链式 setter。`CountlyConfig` 顶层方法仅有 `setAppVersion`、`setMetricOverride`、`setSDKBehaviorSettings`、`disableSDKBehaviorSettingsUpdates`。
 
 ```typescript
 import { Countly, CountlyConfig, CountlyFeature, LogLevel } from 'countly-sdk-hos';

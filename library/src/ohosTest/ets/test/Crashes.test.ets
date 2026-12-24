@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect } from '@ohos/hypium';
-import { buildHarness, flushTick, Harness, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder } from './TestHelpers';
+import { buildHarness, flushTick, Harness, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder, parseQueryParams, TestableCountlyConfig } from './TestHelpers';
+import { RecordedCall } from './doubles/FakeNetwork';
 import { CrashData, SegmentationMap, ThreadStackEntry } from '../../../main/ets/types/Types';
 
 class TestThreadStack implements ThreadStackEntry {
@@ -23,6 +24,14 @@ class NestedBag {
   constructor(nested: number) {
     this.nested = nested;
   }
+}
+
+/** The breadcrumbs of every crash report sent so far, oldest report first. */
+function sentBreadcrumbs(h: Harness): string[] {
+  return h.network.findCallsWithParam('crash=').map((c: RecordedCall): string => {
+    const crash: Record<string, Object> = JSON.parse(parseQueryParams(c.data)['crash']) as Record<string, Object>;
+    return crash['_logs'] as string;
+  });
 }
 
 export default function crashesTest() {
@@ -64,6 +73,73 @@ export default function crashesTest() {
       const call = h.network.findCallsWithParam('crash=')[0];
       // bc-0 should be dropped; bc-149 should be present.
       expect(call.data.indexOf('bc-149') !== -1).assertTrue();
+    });
+
+    it('sdkInternalLimits_setMaxBreadcrumbCount_oldestDroppedFromCrashReport', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxBreadcrumbCount(2);
+      });
+      h.instance.crashes.addCrashBreadcrumb('bc-1');
+      h.instance.crashes.addCrashBreadcrumb('bc-2');
+      h.instance.crashes.addCrashBreadcrumb('bc-3');
+      await h.instance.crashes.recordHandledException(new Error('err'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h))).assertEqual(JSON.stringify(['bc-2\nbc-3']));
+    });
+
+    it('breadcrumbs_withoutTheCrashesConsent_areNotKept', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.consent.setRequiresConsent(true); });
+      h.instance.crashes.addCrashBreadcrumb('before the consent');
+      h.instance.consentModule.giveConsent(['crashes']);
+      h.instance.crashes.addCrashBreadcrumb('with the consent');
+      await h.instance.crashes.recordHandledException(new Error('err'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h))).assertEqual(JSON.stringify(['with the consent']));
+    });
+
+    it('breadcrumbs_crashesConsentRemoved_areCleared', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.consent.setRequiresConsent(true).giveAll(); });
+      h.instance.crashes.addCrashBreadcrumb('old consent');
+      h.instance.consentModule.removeConsent(['views']);
+      h.instance.crashes.addCrashBreadcrumb('other consent removed');
+      await h.instance.crashes.recordHandledException(new Error('first'), null);
+      h.instance.crashes.addCrashBreadcrumb('old consent');
+      h.instance.consentModule.removeConsent(['crashes']);
+      h.instance.consentModule.giveConsent(['crashes']);
+      h.instance.crashes.addCrashBreadcrumb('new consent');
+      await h.instance.crashes.recordHandledException(new Error('second'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h)))
+        .assertEqual(JSON.stringify(['old consent\nother consent removed', 'new consent']));
+    });
+
+    it('breadcrumbs_everyCrashStartsWithAnEmptyTrail', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.crashes.setGlobalCrashFilterCallback((crash: CrashData): boolean => crash.stackTrace.indexOf('dropped') !== -1);
+      });
+      h.instance.crashes.addCrashBreadcrumb('login');
+      await h.instance.crashes.recordHandledException(new Error('first'), null);
+      h.instance.crashes.addCrashBreadcrumb('cart');
+      await h.instance.crashes.recordHandledException(new Error('dropped'), null);
+      h.instance.crashes.addCrashBreadcrumb('settings');
+      await h.instance.crashes.recordHandledException(new Error('second'), null);
+      await h.instance.crashes.recordHandledException(new Error('third'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h))).assertEqual(JSON.stringify(['login', 'settings', '']));
+    });
+
+    it('breadcrumbs_addedAfterTheRecordCall_goToTheNextCrash', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sdkInternalLimits.setMaxBreadcrumbCount(2); });
+      h.instance.crashes.addCrashBreadcrumb('open cart');
+      h.instance.crashes.addCrashBreadcrumb('press pay');
+      const recorded: Promise<void> = h.instance.crashes.recordHandledException(new Error('first'), null);
+      h.instance.crashes.addCrashBreadcrumb('show error');
+      h.instance.crashes.addCrashBreadcrumb('back to home');
+      await recorded;
+      await h.instance.crashes.recordHandledException(new Error('second'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h)))
+        .assertEqual(JSON.stringify(['open cart\npress pay', 'show error\nback to home']));
     });
 
     it('filter_canDropCrash', 0, async () => {
@@ -380,6 +456,19 @@ export default function crashesTest() {
       // After add-then-cap, we expect the final two breadcrumbs to be the
       // last two items pushed by the filter ("6\n7").
       expect(decoded.indexOf('"_logs":"6\\n7"') !== -1).assertTrue();
+    });
+
+    it('globalCrashFilter_longBreadcrumb_isCutToTheValueLimit', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.crashes.setGlobalCrashFilterCallback((crash: CrashData): boolean => {
+          crash.breadcrumbs.push('f'.repeat(1000));
+          return false;
+        });
+      });
+      h.instance.crashes.addCrashBreadcrumb('a'.repeat(1000));
+      await h.instance.crashes.recordHandledException(new Error('err'), null);
+      await flushTick(60);
+      expect(JSON.stringify(sentBreadcrumbs(h))).assertEqual(JSON.stringify([`${'a'.repeat(256)}\n${'f'.repeat(256)}`]));
     });
 
     it('globalCrashFilter_invalidSegmentationValuesStripped', 0, async () => {

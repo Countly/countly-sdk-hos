@@ -4,7 +4,7 @@ import { SdkCore } from '../SdkCore';
 import { InternalConfig } from '../InternalConfig';
 import { DeviceInfo } from '../DeviceInfo';
 import { Utils } from '../Utils';
-import { CountlyFeature, CrashData, SegmentationMap, ThreadStackEntry, ThreadStackProvider } from '../../types/Types';
+import { ConsentChangeSource, CountlyFeature, CrashData, SegmentationMap, ThreadStackEntry, ThreadStackProvider } from '../../types/Types';
 import { HEALTH_CHECK_CRASH_COUNT_KEY } from './ModuleHealthCheck';
 
 const MAX_STACK_TRACE_CHARS: number = 20000;
@@ -175,6 +175,10 @@ export class ModuleCrashes extends ModuleBase {
       this.config.logger.healthCode('w700', 'crashes');
       return;
     }
+    if (!this.core.consentModule.hasConsent(CountlyFeature.CRASHES)) {
+      this.config.logger.v('[ModuleCrashes] addBreadcrumb, no crashes consent, ignored');
+      return;
+    }
     const truncated: string = Utils.truncate(record, this.config.limits.maxValueSize);
     this.breadcrumbs.push(truncated);
     while (this.breadcrumbs.length > this.config.limits.maxBreadcrumbCount) {
@@ -190,6 +194,11 @@ export class ModuleCrashes extends ModuleBase {
   public async recordUnhandledException(err: Error, customSegmentation: SegmentationMap | null): Promise<void> {
     if (this.rejectIfHalted('ModuleCrashes', 'recordUnhandledException')) return;
     await this.recordInternal(err, customSegmentation, true);
+  }
+
+  public override consentWillChange(added: string[], removed: string[], source: ConsentChangeSource): Promise<void> {
+    if (removed.indexOf(CountlyFeature.CRASHES) !== -1) this.breadcrumbs = [];
+    return Promise.resolve();
   }
 
   public override async onDeviceIdChangedNotMerged(_oldId: string, _newId: string): Promise<void> {
@@ -260,6 +269,9 @@ export class ModuleCrashes extends ModuleBase {
       this.config.logger.healthCode('w700', 'crashes');
       return;
     }
+    // Taken before the first await: a breadcrumb added from now on belongs to the next crash.
+    const breadcrumbs: string[] = this.breadcrumbs;
+    this.breadcrumbs = [];
 
     // Build stack trace string. Primary stack first, then (if enabled) any
     // Worker/background stacks the integrator provided. Per-thread line cap
@@ -324,7 +336,7 @@ export class ModuleCrashes extends ModuleBase {
 
     const crashData: CrashData = new CrashData(
       stack,
-      this.breadcrumbs.slice(),
+      breadcrumbs,
       sanitizedSeg,
       metrics,
       fatal
@@ -378,10 +390,9 @@ export class ModuleCrashes extends ModuleBase {
     // Take the LAST maxBreadcrumbCount entries, a filter that pushes new
     // breadcrumbs past the cap should ship the most recent ones, not the
     // oldest. Mirrors the rotate-on-add behavior (oldest dropped first).
-    const cap: number = this.config.limits.maxBreadcrumbCount;
-    const finalBreadcrumbs: string[] = crashData.breadcrumbs.length <= cap
-      ? crashData.breadcrumbs.slice()
-      : crashData.breadcrumbs.slice(crashData.breadcrumbs.length - cap);
+    const finalBreadcrumbs: string[] = crashData.breadcrumbs
+      .slice(-this.config.limits.maxBreadcrumbCount)
+      .map((breadcrumb: string): string => Utils.truncate(breadcrumb, this.config.limits.maxValueSize));
 
     const crashObj: Record<string, Object> = {};
     const metricKeys: string[] = Object.keys(crashData.crashMetrics);

@@ -4,7 +4,7 @@ import { FilterList } from '../../../main/ets/internal/ServerConfig';
 import { CountlyInstance } from '../../../main/ets/CountlyInstance';
 import { CountlyConfig } from '../../../main/ets/CountlyConfig';
 import { Logger } from '../../../main/ets/internal/Logger';
-import { SegmentationMap } from '../../../main/ets/types/Types';
+import { LogLevel, SegmentationMap } from '../../../main/ets/types/Types';
 import common from '@ohos.app.ability.common';
 import { InMemoryStorage } from './doubles/InMemoryStorage';
 import { FakeNetwork, RecordedCall } from './doubles/FakeNetwork';
@@ -175,6 +175,62 @@ export default function configurationTest() {
       await flushTick(120);
       expect(withoutLkl.instance.config.serverConfig.eventQueueSize).assertEqual(12);
       expect(withoutLkl.instance.config.limits.maxKeyLength).assertEqual(20);
+    });
+
+    it('sdkInternalLimits_invalidFieldValue_defaultStaysWithWarning', 0, async () => {
+      const invalid: number[] = [-1, 0, NaN, Infinity, 2.5];
+      for (let i = 0; i < invalid.length; i++) {
+        const warnings: string[] = [];
+        const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+          cfg.sdkInternalLimits.maxKeyLength = invalid[i];
+          cfg.sdkInternalLimits.maxBreadcrumbCount = invalid[i];
+          cfg.logging.setListener((message: string, level: LogLevel): void => {
+            if (level === LogLevel.WARNING && message.indexOf('sdkInternalLimits') !== -1) warnings.push(message);
+          });
+        });
+        expect(h.instance.config.limits.maxKeyLength).assertEqual(128);
+        expect(h.instance.config.limits.maxBreadcrumbCount).assertEqual(100);
+        expect(warnings.length).assertEqual(2);
+      }
+    });
+
+    it('sdkInternalLimits_setMaxBreadcrumbCount_replacesDefault_belowBehaviorSettings', 0, async () => {
+      // Precedence: SDK default (100) < integrator setter < dev-supplied SBS.
+      const plain: Harness = await buildHarness();
+      expect(plain.instance.config.limits.maxBreadcrumbCount).assertEqual(100);
+
+      const devSet: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxBreadcrumbCount(20);
+      });
+      expect(devSet.instance.config.limits.maxBreadcrumbCount).assertEqual(20);
+
+      const inner: Record<string, Object> = { 'lbc': 32 };
+      const overridden: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxBreadcrumbCount(20);
+        cfg.setSDKBehaviorSettings(buildSbsBody(inner));
+      });
+      expect(overridden.instance.config.limits.maxBreadcrumbCount).assertEqual(32);
+    });
+
+    it('sdkInternalLimits_setMaxBreadcrumbCount_serverResponseOverrides', 0, async () => {
+      // A server response carrying lbc replaces the integrator value; one
+      // without lbc leaves it in place.
+      const withLbc: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxBreadcrumbCount(20);
+      }, (network: FakeNetwork) => {
+        network.nextBody = buildSbsBody({ 'lbc': 8 });
+      });
+      await flushTick(120);
+      expect(withLbc.instance.config.limits.maxBreadcrumbCount).assertEqual(8);
+
+      const withoutLbc: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxBreadcrumbCount(20);
+      }, (network: FakeNetwork) => {
+        network.nextBody = buildSbsBody({ 'eqs': 12 });
+      });
+      await flushTick(120);
+      expect(withoutLbc.instance.config.serverConfig.eventQueueSize).assertEqual(12);
+      expect(withoutLbc.instance.config.limits.maxBreadcrumbCount).assertEqual(20);
     });
 
     it('setSDKBehaviorSettings_invalidJSON_ignored', 0, async () => {

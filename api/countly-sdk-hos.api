@@ -273,7 +273,9 @@ RetrieveFeedbackWidgetData: export type RetrieveFeedbackWidgetData = (data: Reco
 RetrieveFeedbackWidgets type
 RetrieveFeedbackWidgets: export type RetrieveFeedbackWidgets = (widgets: CountlyFeedbackWidget[], error: string | null) => void;
 SdkInternalLimitsConfig class
+SdkInternalLimitsConfig: maxBreadcrumbCount: number | null;
 SdkInternalLimitsConfig: maxKeyLength: number | null;
+SdkInternalLimitsConfig: setMaxBreadcrumbCount(maxBreadcrumbCount: number): SdkInternalLimitsConfig;
 SdkInternalLimitsConfig: setMaxKeyLength(maxKeyLength: number): SdkInternalLimitsConfig;
 SegmentationMap type
 SegmentationMap: export type SegmentationMap = Record<string, SegmentationValue>;

@@ -139,7 +139,7 @@ export default class EntryAbility extends UIAbility {
 
 ### Configuration Options
 
-`CountlyConfig` exposes fluent setters as **grouped sub-configs** (`config.logging`, `config.consent`, `config.network`, `config.deviceId`, `config.location`, `config.crashes`, `config.views`, `config.sessions`, `config.events`, `config.userProfile`, `config.remoteConfig`, `config.experimental`). Top-level methods on `CountlyConfig` are limited to `setAppVersion`, `setMetricOverride`, `setSDKBehaviorSettings`, and `disableSDKBehaviorSettingsUpdates`.
+`CountlyConfig` exposes fluent setters as **grouped sub-configs** (`config.logging`, `config.consent`, `config.network`, `config.deviceId`, `config.location`, `config.crashes`, `config.views`, `config.sessions`, `config.events`, `config.userProfile`, `config.remoteConfig`, `config.sdkInternalLimits`, `config.experimental`). Top-level methods on `CountlyConfig` are limited to `setAppVersion`, `setMetricOverride`, `setSDKBehaviorSettings`, and `disableSDKBehaviorSettingsUpdates`.
 
 ```typescript
 import { Countly, CountlyConfig, CountlyFeature, LogLevel } from 'countly-sdk-hos';
