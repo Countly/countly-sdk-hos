@@ -36,10 +36,11 @@ class PendingModifier {
  *
  * Mutation methods (setProperty / setProperties / modifiers / clear)
  * auto-trigger an EVENTS-ONLY flush when the events queue is non-empty.
- * They do NOT enqueue `user_details`;
- * that ships only on explicit `save()` or a save-triggering callsite
- * (recordEvent prelude, begin/update/end session, heartbeat tick,
- * device-id change). With no events buffered the auto-trigger no-ops.
+ * Apart from that save before a different change, they do NOT enqueue
+ * `user_details`; that ships only on explicit `save()` or a save-triggering
+ * callsite (end of the init, recordEvent prelude, begin/update/end session,
+ * heartbeat tick, device-id change). With no events buffered the
+ * auto-trigger no-ops.
  *
  * Every flush and save runs in order on `this.chain`. A save takes the
  * buffers out when it is called (`settled`), so later changes belong to a
@@ -69,6 +70,7 @@ export class ModuleUserProfile extends ModuleBase {
     const keys: string[] = Object.keys(this.config.initialUserProperties);
     if (keys.length > 0) {
       this.setProperties(this.config.initialUserProperties);
+      await this.save();
     }
   }
 
@@ -237,10 +239,8 @@ export class ModuleUserProfile extends ModuleBase {
   /**
    * Mutation auto-trigger: when properties change while events are pending,
    * flush the events queue so the wire ordering puts events before any
-   * later user_details. Does NOT enqueue a `user_details` request, that
-   * only ships on explicit `save()` or a save-triggering callsite
-   * (recordEvent prelude, begin/end session, heartbeat, device-id change).
-   * With no events the task no-ops.
+   * later user_details. Does NOT enqueue a `user_details` request, see the
+   * class comment for what does. With no events the task no-ops.
    */
   private scheduleAutoSave(): Promise<void> {
     return this.appendToChain((): Promise<void> => this.gatedEventsFlushOnly(), 'auto events flush');

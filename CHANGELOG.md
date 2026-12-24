@@ -36,6 +36,7 @@
 * Mitigated an issue where user properties set without the "users" consent were sent once the consent was given, after a device ID change also for the next user.
 * Mitigated an issue where a user property changed right after "save()" or right after an event could be sent with the changes before it.
 * Mitigated an issue where a user property with an empty name, or a value the server can not use, such as a number with more than 16 digits for "incrementBy", made the server lose the other changes sent with it. Such calls are now ignored with a warning.
+* Mitigated an issue where the user properties given in the config were sent only with the next event, session or save.
 
 ## 26.1.0
 

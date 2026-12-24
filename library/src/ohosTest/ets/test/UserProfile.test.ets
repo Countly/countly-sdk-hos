@@ -657,6 +657,16 @@ export default function userProfileTest() {
       expect(custom['level'] as number).assertEqual(5);
     });
 
+    it('initialUserProperties_sentWithoutASessionOrEvent', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        const upInit: SegmentationMap = { 'name': 'InitName', 'level': 5 };
+        cfg.userProfile.setProperties(upInit);
+        cfg.sessions.enableManualControl();
+      });
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"name":"InitName","custom":{"level":5}}]');
+    });
+
     // --- Ported from scUP_UserProfileTests.java (scenario tests) ---
 
     /**
