@@ -609,6 +609,10 @@ export class CountlyInstance implements SdkCore {
     await this.userProfileModule.saveIfPending();
   }
 
+  public async runAfterUserProfileSave(record: () => void): Promise<void> {
+    await this.userProfileModule.runAfterSave(record);
+  }
+
   public async saveHealthCheckState(): Promise<void> {
     await this.healthCheckModule.saveState();
   }

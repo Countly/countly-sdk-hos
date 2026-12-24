@@ -114,6 +114,11 @@ export async function flushTick(ms: number = 50): Promise<void> {
   await new Promise<void>((resolve: () => void) => setTimeout(() => resolve(), ms));
 }
 
+/** Records an event the way an app does that does not wait for it, inside a function of its own. */
+export async function recordWithoutWaiting(h: Harness, key: string): Promise<void> {
+  void h.instance.events.recordEvent(key);
+}
+
 /**
  * Parse a URL-encoded request body (POST data or GET query) into a Record.
  * URL-decodes both keys and values. Use this in tests to assert specific

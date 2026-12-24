@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect } from '@ohos/hypium';
-import { buildHarness, flushTick, Harness, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder } from './TestHelpers';
+import { buildHarness, flushTick, Harness, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder, recordWithoutWaiting } from './TestHelpers';
 import { FilterList } from '../../../main/ets/internal/ServerConfig';
 import { SegmentationMap } from '../../../main/ets/types/Types';
 
@@ -715,6 +715,29 @@ export default function eventsTest() {
       const stored: string = decodeURIComponent(h.storage.dump()['cly_request_queue']);
       expect(stored.indexOf('"e1"') !== -1 && stored.indexOf('"e2"') !== -1).assertTrue();
       expect(stored.indexOf('"e3"') !== -1).assertTrue();
+    });
+
+    it('stop_eventThatIsNotAwaited_isQueued', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.sessions.enableManualControl(); });
+      h.instance.requestQueue.pause();
+      await recordWithoutWaiting(h, 'logout');
+      await h.instance.stop();
+      const stored: string = decodeURIComponent(h.storage.dump()['cly_request_queue'] ?? '');
+      expect(stored.indexOf('"logout"') !== -1).assertTrue();
+    });
+
+    it('stop_eventAfterAPropertyThatIsNotAwaited_isQueued', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.sessions.enableManualControl(); });
+      h.instance.requestQueue.pause();
+      const saved: Promise<void> = h.instance.userProfile.save();
+      h.instance.userProfile.setProperty('plan', 'pro');
+      const recorded: Promise<void> = h.instance.events.recordEvent('logout');
+      await h.instance.stop();
+      await saved;
+      await recorded;
+      const stored: string = decodeURIComponent(h.storage.dump()['cly_request_queue'] ?? '');
+      expect(stored.indexOf('"plan":"pro"') !== -1).assertTrue();
+      expect(stored.indexOf('"logout"') > stored.indexOf('"plan":"pro"')).assertTrue();
     });
 
     it('negativeDuration_isSentAsZero', 0, async () => {

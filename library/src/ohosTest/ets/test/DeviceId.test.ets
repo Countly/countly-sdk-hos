@@ -1,6 +1,6 @@
 import { afterEach, describe, it, expect } from '@ohos/hypium';
 import common from '@ohos.app.ability.common';
-import { buildHarness, flushTick, Harness, TestableCountlyConfig, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder } from './TestHelpers';
+import { buildHarness, flushTick, Harness, TestableCountlyConfig, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder, recordWithoutWaiting } from './TestHelpers';
 import { DeviceIdType, LogLevel } from '../../../main/ets/types/Types';
 import { TEMP_DEVICE_ID } from '../../../main/ets/internal/RequestQueue';
 import { CountlyInstance } from '../../../main/ets/CountlyInstance';
@@ -803,6 +803,23 @@ export default function deviceIdTest() {
       expect(calls.length).assertEqual(2);
       expect(calls[1].data.indexOf('e3') !== -1).assertTrue();
       expect(calls[1].data.indexOf('device_id=old_user') !== -1).assertTrue();
+    });
+
+    it('changeWithoutMerge_eventThatIsNotAwaited_keepsOldDeviceId', 0, async () => {
+      for (const property of ['', 'plan']) {
+        const h: Harness = await buildHarness((cfg) => {
+          cfg.deviceId.setId('old_user');
+          cfg.sessions.enableManualControl();
+        });
+        if (property !== '') h.instance.userProfile.setProperty(property, 'pro');
+        await recordWithoutWaiting(h, 'logout');
+        await h.instance.deviceId.changeWithoutMerge('new_user');
+        await h.instance.flushEvents();
+        await flushTick(80);
+        const calls: RecordedCall[] = h.network.findCallsWithParam('events=');
+        expect(calls.length).assertEqual(1);
+        expect(calls[0].data.indexOf('device_id=old_user') !== -1).assertTrue();
+      }
     });
 
     it('placeholderLeftInQueue_isSentUnderCurrentIdAtNextInit', 0, async () => {

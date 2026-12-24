@@ -253,44 +253,44 @@ export class ModuleEvents extends ModuleBase {
       }
     }
 
-    // Before recording, save pending user profile changes so ordering is right.
-    await this.core.saveUserProfileIfPending();
+    // Pending user profile changes are saved first, so the server stores the event with the values set before it.
+    await this.core.runAfterUserProfileSave((): void => {
+      const id: string = forcedEventId !== undefined ? forcedEventId : this.config.clock.generateEventId();
+      const viewIds: ViewIds = this.viewIdProvider();
+      const cvid: string = key === '[CLY]_view' ? '' : viewIds.currentViewId;
+      const pvid: string = key === '[CLY]_view' ? viewIds.previousViewId : '';
+      const peid: string = (isInternal || IMMEDIATE_FLUSH_KEYS.indexOf(key) !== -1) ? '' : this.lastEventId;
 
-    const id: string = forcedEventId !== undefined ? forcedEventId : this.config.clock.generateEventId();
-    const viewIds: ViewIds = this.viewIdProvider();
-    const cvid: string = key === '[CLY]_view' ? '' : viewIds.currentViewId;
-    const pvid: string = key === '[CLY]_view' ? viewIds.previousViewId : '';
-    const peid: string = (isInternal || IMMEDIATE_FLUSH_KEYS.indexOf(key) !== -1) ? '' : this.lastEventId;
+      const event: QueuedEvent = {
+        key: finalKey,
+        count: count,
+        sum: sum,
+        dur: dur,
+        segmentation: finalSeg,
+        timestamp: ts,
+        hour: Utils.hourOf(ts),
+        dow: Utils.dayOfWeek(ts),
+        id: id,
+        pvid: pvid,
+        cvid: cvid,
+        peid: peid
+      };
+      this.eventQueue.push(event);
 
-    const event: QueuedEvent = {
-      key: finalKey,
-      count: count,
-      sum: sum,
-      dur: dur,
-      segmentation: finalSeg,
-      timestamp: ts,
-      hour: Utils.hourOf(ts),
-      dow: Utils.dayOfWeek(ts),
-      id: id,
-      pvid: pvid,
-      cvid: cvid,
-      peid: peid
-    };
-    this.eventQueue.push(event);
+      if (!isInternal) {
+        this.lastEventId = id;
+        this.lastEventName = finalKey;
+      }
 
-    if (!isInternal) {
-      this.lastEventId = id;
-      this.lastEventName = finalKey;
-    }
-
-    // Public API call trace, INFO per dev guide §Log Levels ("Info: public
-    // method calls"). Lets integrators confirm "yes, the event made it to the
-    // event queue" without lowering minLevel to DEBUG/VERBOSE.
-    // Includes count/sum/dur plus the segmentation JSON so duplicate-event
-    // investigations can tell two adjacent recordEvent calls apart (e.g.
-    // auto-view start vs. auto-view stop on a transition) at a glance.
-    const segJson: string = segmentation !== null ? JSON.stringify(segmentation) : '{}';
-    this.config.logger.i(`[ModuleEvents] recordEvent, queued key='${finalKey}' count=${count} sum=${sum} dur=${dur} segmentation=${segJson} viewId=${forcedEventId ?? '-'} queueSize=${this.eventQueue.length}`);
+      // Public API call trace, INFO per dev guide §Log Levels ("Info: public
+      // method calls"). Lets integrators confirm "yes, the event made it to the
+      // event queue" without lowering minLevel to DEBUG/VERBOSE.
+      // Includes count/sum/dur plus the segmentation JSON so duplicate-event
+      // investigations can tell two adjacent recordEvent calls apart (e.g.
+      // auto-view start vs. auto-view stop on a transition) at a glance.
+      const segJson: string = segmentation !== null ? JSON.stringify(segmentation) : '{}';
+      this.config.logger.i(`[ModuleEvents] recordEvent, queued key='${finalKey}' count=${count} sum=${sum} dur=${dur} segmentation=${segJson} viewId=${forcedEventId ?? '-'} queueSize=${this.eventQueue.length}`);
+    });
 
     // Immediate-flush internal events.
     if (IMMEDIATE_FLUSH_KEYS.indexOf(key) !== -1) {

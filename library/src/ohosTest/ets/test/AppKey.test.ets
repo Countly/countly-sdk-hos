@@ -331,6 +331,19 @@ export default function appKeyTest() {
       await a.stop();
     });
 
+    it('changeAppKey_eventThatIsNotAwaited_keepsTheOldKey', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.sessions.enableManualControl(); });
+      h.instance.userProfile.setProperty('plan', 'pro');
+      const recorded: Promise<void> = h.instance.events.recordEvent('leave_app');
+      await h.instance.changeAppKey('other_app_key');
+      await recorded;
+      await h.instance.flushEvents();
+      await flushTick(80);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('leave_app');
+      expect(calls.length).assertEqual(1);
+      expect(calls[0].data.indexOf('app_key=test_app_key') !== -1).assertTrue();
+    });
+
     it('changeAppKey_withValueCaching_marksTheOldAppsValuesCached', 0, async () => {
       const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.remoteConfig.enableValueCaching(); });
       await flushTick(60);

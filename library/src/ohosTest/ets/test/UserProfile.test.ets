@@ -101,6 +101,24 @@ async function storedRequests(h: Harness): Promise<string[]> {
   return stored.map((request: string): string => decodeURIComponent(request));
 }
 
+/** The part of a sent event the order checks read. */
+interface SentEventKey {
+  key: string;
+}
+
+/** The sent events (by key) and user details, in the order in which they were sent. */
+function sentInOrder(h: Harness): string {
+  const parts: string[] = [];
+  h.network.calls.forEach((call: RecordedCall): void => {
+    const params: Record<string, string> = parseQueryParams(call.data);
+    if (params['events'] !== undefined) {
+      (JSON.parse(params['events']) as SentEventKey[]).forEach((event: SentEventKey): void => { parts.push(event.key); });
+    }
+    if (params['user_details'] !== undefined) parts.push(params['user_details']);
+  });
+  return parts.join(',');
+}
+
 /** A harness that collects the warnings of the user profile module in `warnings`. */
 async function buildHarnessWithWarnings(warnings: string[]): Promise<Harness> {
   return buildHarness((cfg: TestableCountlyConfig) => {
@@ -2111,6 +2129,58 @@ export default function userProfileTest() {
       await flushTick(80);
       expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"free"}},{"custom":{"plan":"pro"}}]');
       assertWireOrder(h.network.calls, ['user_details=', 'events=', 'user_details=']);
+    });
+
+    it('changesAroundAnEventThatIsNotAwaited_keepTheCallOrder', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.userProfile.setProperty('plan', 'free');
+      const recorded: Promise<void> = h.instance.events.recordEvent('signup');
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      await recorded;
+      await flushTick(80);
+      expect(sentInOrder(h)).assertEqual('{"custom":{"plan":"free"}},signup,{"custom":{"plan":"pro"}}');
+    });
+
+    it('changeAfterASaveThatIsNotAwaited_isSentAfterTheEventBetweenThem', 0, async () => {
+      const h: Harness = await buildHarness();
+      await h.instance.events.recordEvent('open');
+      const saved: Promise<void> = h.instance.userProfile.save();
+      await h.instance.events.recordEvent('signup');
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      await saved;
+      await flushTick(80);
+      expect(sentInOrder(h)).assertEqual('open,signup,{"custom":{"plan":"pro"}}');
+    });
+
+    it('eventsRecordedWhileASaveIsStored_keepTheirOrderAndShareARequest', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sessions.enableManualControl(); });
+      h.storage.queueWriteDelayMs = 30;
+      h.instance.userProfile.setProperty('plan', 'pro');
+      const saved: Promise<void> = h.instance.userProfile.save();
+      await flushTick(5);
+      const recorded: Promise<void>[] = ['e1', 'e2', 'e3', 'e4'].map((key: string): Promise<void> => h.instance.events.recordEvent(key));
+      await Promise.all(recorded);
+      await saved;
+      await h.instance.flushEvents();
+      await flushTick(200);
+      expect(sentInOrder(h)).assertEqual('{"custom":{"plan":"pro"}},e1,e2,e3,e4');
+      expect(h.network.findCallsWithParam('events=').length).assertEqual(1);
+    });
+
+    it('stop_waitsForASaveThatIsStillBeingStored', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sessions.enableManualControl(); });
+      h.instance.requestQueue.pause();
+      h.storage.queueWriteDelayMs = 40;
+      h.instance.userProfile.setProperty('plan', 'pro');
+      const saved: Promise<void> = h.instance.userProfile.save();
+      await flushTick(5);
+      await h.instance.stop();
+      const stored: string[] = await storedRequests(h);
+      expect(stored.length).assertEqual(1);
+      expect(stored[0].indexOf('user_details={"custom":{"plan":"pro"}}') !== -1).assertTrue();
+      await saved;
     });
 
     it('save_eventsRecordedWhileOthersAreStored_goFirst', 0, async () => {

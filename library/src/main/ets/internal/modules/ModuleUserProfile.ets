@@ -44,7 +44,9 @@ class PendingModifier {
  *
  * Every flush and save runs in order on `this.chain`. A save takes the
  * buffers out when it is called (`settled`), so later changes belong to a
- * later request, and sends them when its entry runs.
+ * later request, and sends them when its entry runs. An event recorded while
+ * something waits takes its place on the chain as well (`runAfterSave`), so
+ * the requests keep the call order when the app does not await its calls.
  *
  * Without the "users" consent every mutation is ignored, and the consent's
  * removal drops what waits: nothing of it may be sent, also not later.
@@ -56,6 +58,8 @@ export class ModuleUserProfile extends ModuleBase {
   private modifiers: Map<string, PendingModifier> = new Map<string, PendingModifier>();
   private settled: Record<string, Object | null>[] = [];
   private chain: Promise<void> = Promise.resolve();
+  /** How many entries of the chain have not finished yet. */
+  private openEntries: number = 0;
 
   constructor(config: InternalConfig, core: SdkCore) {
     super(config);
@@ -85,8 +89,8 @@ export class ModuleUserProfile extends ModuleBase {
     return Promise.resolve();
   }
 
-  /** True while changes wait to be saved, including those a save has taken out and not sent yet. */
-  public hasPendingChanges(): boolean { return this.hasBufferedChanges() || this.settled.length > 0; }
+  /** True while changes wait to be saved, and while anything on the chain has not finished. */
+  public hasPendingChanges(): boolean { return this.hasBufferedChanges() || this.openEntries > 0; }
 
   public setProperty(key: string, value: SegmentationValue): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'setProperty')) return;
@@ -205,9 +209,28 @@ export class ModuleUserProfile extends ModuleBase {
     await this.settleAndSave('explicit save');
   }
 
-  /** Saves waiting changes for the SDK itself, also while it stops: `save()` is refused then. */
+  /**
+   * Saves waiting changes for the SDK itself, also while it stops: `save()` is
+   * refused then. After it, everything recorded before the call is queued,
+   * also what still waited on the chain.
+   */
   public async saveIfPending(): Promise<void> {
     if (this.hasPendingChanges()) await this.settleAndSave('automatic save');
+  }
+
+  /**
+   * Runs `record` after the waiting changes are saved and before any change
+   * made after this call is, at once when nothing waits.
+   */
+  public async runAfterSave(record: () => void): Promise<void> {
+    if (!this.hasPendingChanges()) {
+      record();
+      return;
+    }
+    if (this.hasBufferedChanges()) void this.settleAndSave('save before an event');
+    void this.appendToChain(async (): Promise<void> => { record(); }, 'event after a save');
+    // Not the promise of the entry: a failed save must not reject the call that records the event.
+    await this.chain;
   }
 
   public override async onHalt(): Promise<void> {
@@ -263,8 +286,9 @@ export class ModuleUserProfile extends ModuleBase {
    * without first recording an event.
    */
   private settleAndSave(label: string): Promise<void> {
-    if (this.hasBufferedChanges()) this.settled.push(this.takeBufferedChanges());
-    return this.appendToChain((): Promise<void> => this.flushEventsThenSendSettled(), label);
+    const userDetails: Record<string, Object | null> | null = this.hasBufferedChanges() ? this.takeBufferedChanges() : null;
+    if (userDetails !== null) this.settled.push(userDetails);
+    return this.appendToChain((): Promise<void> => this.flushEventsThenSend(userDetails), label);
   }
 
   /**
@@ -277,7 +301,8 @@ export class ModuleUserProfile extends ModuleBase {
 
   /** Runs `task` after everything already on the chain; a failure is logged and does not stop later entries. */
   private appendToChain(task: () => Promise<void>, label: string): Promise<void> {
-    const next: Promise<void> = this.chain.then(task);
+    this.openEntries++;
+    const next: Promise<void> = this.chain.then(task).finally((): void => { this.openEntries--; });
     this.chain = next.catch((err: Object): void => {
       this.config.logger.e(`[ModuleUserProfile] ${label} failed: ${err}`);
     });
@@ -290,20 +315,18 @@ export class ModuleUserProfile extends ModuleBase {
   }
 
   /**
-   * Sends the settled changes, oldest first. They are taken out
-   * synchronously before awaiting enqueue, so nothing is sent twice.
-   * Tradeoff: enqueue rejection drops the body, same drop-on-failure model
-   * as ModuleEvents.flushEventQueue.
+   * Sends the changes one save has taken out, unless they were dropped
+   * meanwhile. Tradeoff: enqueue rejection drops the body, unlike the events,
+   * which stay in their queue.
    */
-  private async flushEventsThenSendSettled(): Promise<void> {
+  private async flushEventsThenSend(userDetails: Record<string, Object | null> | null): Promise<void> {
     // Order matters: events first so any in-memory event batch lands in the
     // request queue ahead of the user_details request.
     await this.core.flushEvents();
     this.dropChangesWithoutConsent();
-    const requests: Record<string, Object | null>[] = this.settled;
-    this.settled = [];
-    // All at once: while one of them waits for the storage, a device ID change could reach the later ones.
-    await Promise.all(requests.map((userDetails: Record<string, Object | null>): Promise<void> => this.enqueueUserDetails(userDetails)));
+    if (userDetails === null || this.settled.indexOf(userDetails) === -1) return;
+    this.settled = this.settled.filter((waiting: Record<string, Object | null>): boolean => waiting !== userDetails);
+    await this.enqueueUserDetails(userDetails);
   }
 
   /** Builds the `user_details` object from the buffered changes and empties the buffers. */
