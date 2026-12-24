@@ -673,6 +673,33 @@ export default function userProfileTest() {
       expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"name":"InitName","custom":{"level":5}}]');
     });
 
+    it('unknownConsentMode_changesWaitForTheAnswer_sentWhenAllIsGiven', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.consent.enableUnknownConsentMode(); });
+      h.instance.userProfile.setProperty('plan', 'pro');
+      h.instance.userProfile.increment('visits');
+      await h.instance.userProfile.save();
+      h.instance.userProfile.setProperty('level', 3);
+      await flushTick(60);
+      expect(allUserDetails(h).length).assertEqual(0);
+      h.instance.consent.giveConsentAll();
+      await flushTick(200);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"pro","visits":{"$inc":1}}},{"custom":{"level":3}}]');
+    });
+
+    it('unknownConsentMode_changesWaitForTheAnswer_droppedWhenAllIsRefused', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.consent.enableUnknownConsentMode(); });
+      h.instance.userProfile.setProperty('plan', 'pro');
+      await h.instance.userProfile.save();
+      h.instance.userProfile.setProperty('level', 3);
+      h.instance.consent.removeConsentAll();
+      await flushTick(200);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(allUserDetails(h).length).assertEqual(0);
+    });
+
     it('stop_waitingChangesAreQueuedBeforeTheSessionEnds', 0, async () => {
       const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.sessions.enableManualControl(); });
       await h.instance.sessions.beginSession();
