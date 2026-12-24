@@ -89,6 +89,21 @@ function scUP_expectUserDataModifiers(ud: Record<string, Object>, expectedA: str
   expect(pull[0]).assertEqual('morning');
 }
 
+/** What an app reads from a server answer: the types promise more than the JSON holds. */
+interface ServerAnswer {
+  points: number;
+  id: string;
+}
+
+/** A harness that collects the warnings of the user profile module in `warnings`. */
+async function buildHarnessWithWarnings(warnings: string[]): Promise<Harness> {
+  return buildHarness((cfg: TestableCountlyConfig) => {
+    cfg.logging.setListener((message: string, level: LogLevel): void => {
+      if (level === LogLevel.WARNING && message.indexOf('[ModuleUserProfile]') !== -1) warnings.push(message);
+    });
+  });
+}
+
 /** Changes the device ID while the first of two waiting saves is being stored. Both belong to the old user. */
 async function changeIdWhileSaving(merge: boolean): Promise<void> {
   // Manual sessions and only this consent, so the change itself stores no request before the new ID is set.
@@ -1937,11 +1952,7 @@ export default function userProfileTest() {
 
     it('nonFiniteNumbers_refusedWithWarning', 0, async () => {
       const warnings: string[] = [];
-      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
-        cfg.logging.setListener((message: string, level: LogLevel): void => {
-          if (level === LogLevel.WARNING) warnings.push(message);
-        });
-      });
+      const h: Harness = await buildHarnessWithWarnings(warnings);
       h.instance.userProfile.incrementBy('x', 2);
       h.instance.userProfile.incrementBy('x', Number.NaN);
       h.instance.userProfile.multiply('y', Number.POSITIVE_INFINITY);
@@ -1949,10 +1960,66 @@ export default function userProfileTest() {
       h.instance.userProfile.saveMin('y', Number.NaN);
       await h.instance.userProfile.save();
       await flushTick(60);
-      const uds: Record<string, Object>[] = allUserDetails(h);
-      expect(uds.length).assertEqual(1);
-      expect(JSON.stringify(uds[0]['custom'])).assertEqual('{"x":{"$inc":2}}');
-      expect(warnings.filter((m: string) => m.indexOf('[ModuleUserProfile]') !== -1 && m.indexOf('finite') !== -1).length).assertEqual(4);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"x":{"$inc":2}}}]');
+      expect(warnings.filter((m: string) => m.indexOf('finite') !== -1).length).assertEqual(4);
+    });
+
+    it('modifiers_valueOfTheWrongType_ignoredWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      const answers: ServerAnswer[] = [
+        JSON.parse('{"id":42}') as ServerAnswer,
+        JSON.parse('{"points":null}') as ServerAnswer,
+        JSON.parse('{"points":"5","id":null}') as ServerAnswer
+      ];
+      h.instance.userProfile.setProperty('plan', 'pro');
+      for (let i = 0; i < answers.length; i++) {
+        h.instance.userProfile.incrementBy('points', answers[i].points);
+        h.instance.userProfile.multiply('points', answers[i].points);
+        h.instance.userProfile.saveMax('points', answers[i].points);
+        h.instance.userProfile.saveMin('points', answers[i].points);
+        h.instance.userProfile.setOnce('ids', answers[i].id);
+        h.instance.userProfile.push('ids', answers[i].id);
+        h.instance.userProfile.pushUnique('ids', answers[i].id);
+        h.instance.userProfile.pull('ids', answers[i].id);
+      }
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"custom":{"plan":"pro"}}]');
+      expect(warnings.length).assertEqual(24);
+    });
+
+    it('incrementAndMultiply_numberTheServerStoresAsText_ignoredWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      h.instance.userProfile.setProperty('plan', 'pro');
+      h.instance.userProfile.incrementBy('big', 10000000000000000);
+      h.instance.userProfile.incrementBy('big', -1000000000000000);
+      h.instance.userProfile.multiply('big', 10000000000000000);
+      h.instance.userProfile.incrementBy('longest', 9007199254740991);
+      h.instance.userProfile.multiply('lowest', -999999999999999);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h)))
+        .assertEqual('[{"custom":{"plan":"pro","longest":{"$inc":9007199254740991},"lowest":{"$mul":-999999999999999}}}]');
+      expect(warnings.length).assertEqual(3);
+    });
+
+    it('setProperties_emptyNameAndNonFiniteNumbers_ignoredWithWarning', 0, async () => {
+      const warnings: string[] = [];
+      const h: Harness = await buildHarnessWithWarnings(warnings);
+      const props: SegmentationMap = {
+        '': 'v',
+        'name': 'Jane',
+        'byear': Number.NaN,
+        'score': Number.POSITIVE_INFINITY,
+        'b': 1
+      };
+      h.instance.userProfile.setProperties(props);
+      await h.instance.userProfile.save();
+      await flushTick(60);
+      expect(JSON.stringify(allUserDetails(h))).assertEqual('[{"name":"Jane","custom":{"b":1}}]');
+      expect(warnings.length).assertEqual(3);
     });
 
     it('save_takesTheChangesWhenItIsCalled', 0, async () => {

@@ -7,6 +7,7 @@ import { ConsentChangeSource, CountlyFeature, SegmentationMap, SegmentationValue
 
 const PREDEFINED_KEYS: string[] = ['name', 'username', 'email', 'organization', 'phone', 'picture', 'gender', 'byear'];
 const PICTURE_MAX_LEN: number = 4096;
+const NUMBER_MODIFIERS: string[] = ['$inc', '$mul', '$max', '$min'];
 const ARRAY_MODIFIERS: string[] = ['$push', '$addToSet', '$pull'];
 // The server stores longer numbers as text, so a combined value stays within this.
 const MAX_COMBINED_NUMBER: number = 999999999999999;
@@ -105,8 +106,16 @@ export class ModuleUserProfile extends ModuleBase {
     for (let i = 0; i < keys.length; i++) {
       const key: string = keys[i];
       const value: SegmentationValue = data[key];
+      if (key.length === 0) {
+        this.config.logger.w('[ModuleUserProfile] setProperties, empty key, ignored');
+        continue;
+      }
       if (value === null || value === undefined) {
         this.config.logger.w(`[ModuleUserProfile] setProperties, null value for '${key}', ignored`);
+        continue;
+      }
+      if (typeof value === 'number' && !Number.isFinite(value)) {
+        this.config.logger.w(`[ModuleUserProfile] setProperties, the value for '${key}' is not a finite number, ignored`);
         continue;
       }
       // SDK Behavior Settings user-property filter (upb/upw). Predefined
@@ -168,19 +177,19 @@ export class ModuleUserProfile extends ModuleBase {
   }
   public setOnce(key: string, value: string): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'setOnce')) return;
-    this.addModifier('$setOnce', key, Utils.truncate(value, this.config.limits.maxValueSize));
+    this.addModifier('$setOnce', key, value);
   }
   public push(key: string, value: string): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'push')) return;
-    this.addModifier('$push', key, Utils.truncate(value, this.config.limits.maxValueSize));
+    this.addModifier('$push', key, value);
   }
   public pushUnique(key: string, value: string): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'pushUnique')) return;
-    this.addModifier('$addToSet', key, Utils.truncate(value, this.config.limits.maxValueSize));
+    this.addModifier('$addToSet', key, value);
   }
   public pull(key: string, value: string): void {
     if (this.rejectIfHalted('ModuleUserProfile', 'pull')) return;
-    this.addModifier('$pull', key, Utils.truncate(value, this.config.limits.maxValueSize));
+    this.addModifier('$pull', key, value);
   }
 
   /**
@@ -325,24 +334,39 @@ export class ModuleUserProfile extends ModuleBase {
    */
   private addModifier(modName: string, key: string, value: number | string): void {
     if (Utils.isNullOrEmpty(key)) return;
-    if (this.rejectWithoutConsent(modName)) return;
-    if (typeof value === 'number' && !Number.isFinite(value)) {
-      this.config.logger.w(`[ModuleUserProfile] ${modName} for '${key}', the value is not a finite number, ignored`);
-      return;
-    }
+    if (this.rejectWithoutConsent(modName) || this.rejectInvalidValue(modName, key, value)) return;
     if (!ListingFilters.applyUserPropertyFilter(key, this.config.serverConfig)) {
       this.config.logger.d(`[ModuleUserProfile] addModifier, '${key}' filtered out by user-property filter, ignored`);
       return;
     }
     const truncatedKey: string = Utils.truncate(key, this.config.limits.maxKeyLength);
+    const change: number | string = typeof value === 'string' ? Utils.truncate(value, this.config.limits.maxValueSize) : value;
     const current: PendingModifier | undefined = this.modifiers.get(truncatedKey);
-    if (current === undefined || current.op !== modName || !combineInto(current, value)) {
+    if (current === undefined || current.op !== modName || !combineInto(current, change)) {
       if (current !== undefined || this.customSet.has(truncatedKey)) this.saveBeforeDifferentChange();
       const isArray: boolean = ARRAY_MODIFIERS.indexOf(modName) !== -1;
-      this.modifiers.set(truncatedKey, new PendingModifier(modName, isArray ? [value as string] : value));
+      this.modifiers.set(truncatedKey, new PendingModifier(modName, isArray ? [change as string] : change));
     }
     this.applyCacheLimitToMods();
     this.scheduleAutoSave();
+  }
+
+  /**
+   * True, with a warning, when a modifier cannot use the value. The type is
+   * checked too, because a value read from JSON can be of any type.
+   */
+  private rejectInvalidValue(modName: string, key: string, value: number | string): boolean {
+    let problem: string = '';
+    if (NUMBER_MODIFIERS.indexOf(modName) === -1) {
+      if (typeof value !== 'string') problem = 'the value is not a string';
+    } else if (!Number.isFinite(value)) {
+      problem = 'the value is not a finite number';
+    } else if ((modName === '$inc' || modName === '$mul') && isStoredAsText(value as number)) {
+      problem = 'the number is too long for the server';
+    }
+    if (problem === '') return false;
+    this.config.logger.w(`[ModuleUserProfile] ${modName} for '${key}', ${problem}, ignored`);
+    return true;
   }
 
   /**
@@ -370,6 +394,15 @@ export class ModuleUserProfile extends ModuleBase {
     this.config.logger.d(`[ModuleUserProfile] ${caller}, dropped ${dropCount} oldest key(s) to fit upcl=${limit}`);
   }
 
+}
+
+/**
+ * Whether the server turns this number into text, which it does when the
+ * rounded number has more than 16 characters. It then refuses to increment
+ * or multiply by it, together with every other change of the same request.
+ */
+function isStoredAsText(value: number): boolean {
+  return Math.round(value).toString().length > 16;
 }
 
 /**
