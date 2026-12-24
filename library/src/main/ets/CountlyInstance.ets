@@ -287,6 +287,7 @@ export class CountlyInstance implements SdkCore {
     if (this.config.experimentalPreviousNameRecording) this.eventsModule.enablePreviousNameRecording();
     this.viewsModule = new ModuleViews(this.config, this, this.eventsModule);
     this.eventsModule.setViewIdProvider((): ViewIds => this.viewsModule.getIds());
+    this.eventsModule.setUserProfileSaver((record: () => void): Promise<void> => this.userProfileModule.runAfterSave(record));
 
     this.sessionsModule = new ModuleSessions(this.config, this);
     this.sessionsModule.setFirstViewFlagHost(this.viewsModule.getFirstViewFlagHost());
@@ -607,10 +608,6 @@ export class CountlyInstance implements SdkCore {
 
   public async saveUserProfileIfPending(): Promise<void> {
     await this.userProfileModule.saveIfPending();
-  }
-
-  public async runAfterUserProfileSave(record: () => void): Promise<void> {
-    await this.userProfileModule.runAfterSave(record);
   }
 
   public async saveHealthCheckState(): Promise<void> {

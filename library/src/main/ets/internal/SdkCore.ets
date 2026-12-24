@@ -30,12 +30,6 @@ export interface SdkCore {
   /** Save pending user-profile changes before a request that should include them. */
   saveUserProfileIfPending(): Promise<void>;
 
-  /**
-   * Runs `record` once the pending user-profile changes are saved, at once when
-   * there are none. Changes made after this call are saved after `record` ran.
-   */
-  runAfterUserProfileSave(record: () => void): Promise<void>;
-
   /** Stores the health check counters, on the session update timer and at the end of a session. */
   saveHealthCheckState(): Promise<void>;
 

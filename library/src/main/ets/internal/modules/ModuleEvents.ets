@@ -68,6 +68,9 @@ export class ModuleEvents extends ModuleBase {
   /** Back-pointer so events can get current/previous view IDs from Views module. */
   private viewIdProvider: () => ViewIds = (): ViewIds => new ViewIds('', '');
 
+  /** Saves the pending user profile changes, then runs what it was given. Wired to `ModuleUserProfile.runAfterSave`. */
+  private userProfileSaver: (record: () => void) => Promise<void> = async (record: () => void): Promise<void> => { record(); };
+
   /** Foreground/background tracking toggle, when set, cly_v is added to segmentation. */
   private visibilityTracking: boolean = false;
   private previousNameRecording: boolean = false;
@@ -83,6 +86,11 @@ export class ModuleEvents extends ModuleBase {
 
   public setViewIdProvider(cb: () => ViewIds): void {
     this.viewIdProvider = cb;
+  }
+
+  /** Sets how an event gets its place behind the user profile changes made before it. */
+  public setUserProfileSaver(cb: (record: () => void) => Promise<void>): void {
+    this.userProfileSaver = cb;
   }
 
   public enableVisibilityTracking(): void { this.visibilityTracking = true; }
@@ -254,7 +262,7 @@ export class ModuleEvents extends ModuleBase {
     }
 
     // Pending user profile changes are saved first, so the server stores the event with the values set before it.
-    await this.core.runAfterUserProfileSave((): void => {
+    await this.userProfileSaver((): void => {
       const id: string = forcedEventId !== undefined ? forcedEventId : this.config.clock.generateEventId();
       const viewIds: ViewIds = this.viewIdProvider();
       const cvid: string = key === '[CLY]_view' ? '' : viewIds.currentViewId;
