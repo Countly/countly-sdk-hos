@@ -396,7 +396,15 @@ export class ModuleCrashes extends ModuleBase {
 
     const crashObj: Record<string, Object> = {};
     const metricKeys: string[] = Object.keys(crashData.crashMetrics);
-    for (let i = 0; i < metricKeys.length; i++) crashObj[metricKeys[i]] = crashData.crashMetrics[metricKeys[i]];
+    for (let i = 0; i < metricKeys.length; i++) {
+      const metric: Object = crashData.crashMetrics[metricKeys[i]];
+      if (metricKeys[i] !== '_manufacturer') {
+        crashObj[metricKeys[i]] = metric;
+      } else if (crashData.crashMetrics['_manufacture'] === undefined) {
+        // The server reads the manufacturer of a crash only under this name.
+        crashObj['_manufacture'] = metric;
+      }
+    }
     crashObj['_error'] = finalStack;
     crashObj['_nonfatal'] = !crashData.fatal;
     crashObj['_logs'] = finalBreadcrumbs.join('\n');
