@@ -1,4 +1,4 @@
-import { CountlyConfig } from './CountlyConfig';
+import { CountlyConfig, SdkInternalLimitsConfig } from './CountlyConfig';
 import { InternalConfig } from './internal/InternalConfig';
 import { Limits } from './internal/Limits';
 import { Storage } from './internal/Storage';
@@ -194,8 +194,14 @@ export class CountlyInstance implements SdkCore {
     this.config.backoffEnabled = !countlyConfig.network.backoffDisabled;
     // The fields are public, so a value can get here without the check of its setter.
     const limits: Limits = this.config.limits;
-    limits.maxKeyLength = this.configuredLimit('maxKeyLength', countlyConfig.sdkInternalLimits.maxKeyLength, limits.maxKeyLength);
-    limits.maxBreadcrumbCount = this.configuredLimit('maxBreadcrumbCount', countlyConfig.sdkInternalLimits.maxBreadcrumbCount, limits.maxBreadcrumbCount);
+    const configured: SdkInternalLimitsConfig = countlyConfig.sdkInternalLimits;
+    limits.maxKeyLength = this.configuredLimit('maxKeyLength', configured.maxKeyLength, limits.maxKeyLength);
+    limits.maxValueSize = this.configuredLimit('maxValueSize', configured.maxValueSize, limits.maxValueSize);
+    limits.maxValueSizePicture = this.configuredLimit('maxValueSizePicture', configured.maxValueSizePicture, limits.maxValueSizePicture);
+    limits.maxSegmentationValues = this.configuredLimit('maxSegmentationValues', configured.maxSegmentationValues, limits.maxSegmentationValues);
+    limits.maxBreadcrumbCount = this.configuredLimit('maxBreadcrumbCount', configured.maxBreadcrumbCount, limits.maxBreadcrumbCount);
+    limits.maxStackTraceLinesPerThread = this.configuredLimit('maxStackTraceLinesPerThread', configured.maxStackTraceLinesPerThread, limits.maxStackTraceLinesPerThread);
+    limits.maxStackTraceLineLength = this.configuredLimit('maxStackTraceLineLength', configured.maxStackTraceLineLength, limits.maxStackTraceLineLength);
 
     this.config.manualSessionControl = countlyConfig.sessions.manualControl;
     this.config.manualSessionHybridMode = countlyConfig.sessions.manualHybridMode;
