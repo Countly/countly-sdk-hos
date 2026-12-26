@@ -17,7 +17,7 @@ const MASK: string = '<masked>';
 const MASKED_PARAMS: string[] = ['timestamp', 'hour', 'dow', 'tz', 'sdk_version', 'av', 'rr', 'checksum', 'checksum256', 'session_duration'];
 const JSON_PARAMS: string[] = ['events', 'metrics', 'user_details', 'crash', 'consent', 'hc'];
 const MASKED_EVENT_FIELDS: string[] = ['timestamp', 'hour', 'dow', 'id', 'pvid', 'cvid', 'peid'];
-const MASKED_CRASH_FIELDS: string[] = ['_error', '_run', '_os', '_os_version', '_resolution', '_density', '_locale', '_device', '_device_type', '_manufacturer', '_cpu', '_opengl', '_ram_current', '_ram_total', '_disk_current', '_disk_total', '_bat', '_orientation', '_root', '_online', '_muted', '_background'];
+const MASKED_CRASH_FIELDS: string[] = ['_error', '_run', '_os', '_os_version', '_resolution', '_density', '_locale', '_device', '_device_type', '_manufacture', '_manufacturer', '_cpu', '_opengl', '_ram_current', '_ram_total', '_disk_current', '_disk_total', '_bat', '_orientation', '_root', '_online', '_muted', '_background'];
 const MAX_INT: number = 2147483647;
 const RECORD_PREFIX: string = 'COUNTLY_REQUEST_RECORD ';
 

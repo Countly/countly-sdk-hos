@@ -586,7 +586,7 @@ export default function userProfileTest() {
       expect(ud['organization'] as string).assertEqual('or');
       expect(ud['username'] as string).assertEqual('us');
       expect(ud['name'] as string).assertEqual('na');
-      // picture gets its own PICTURE_MAX_LEN (4096), unaffected by maxValueSize.
+      // picture has its own limit (4096 by default), unaffected by maxValueSize.
       expect(ud['picture'] as string).assertEqual('picture');
       expect(ud['byear'] as number).assertEqual(2000);
       const custom: Record<string, Object> = ud['custom'] as Record<string, Object>;
@@ -615,6 +615,21 @@ export default function userProfileTest() {
 
       const ud: Record<string, Object> = parseUserDetails(h.network.findCallsWithParam('user_details=')[0].data);
       expect((ud['picture'] as string).length).assertEqual(4096);
+    });
+
+    it('internalLimit_setMaxValueSizePicture_cutsThePictureOnly', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxValueSizePicture(24);
+      });
+      h.instance.userProfile.setProperties({
+        'name': 'a name of more than 24 characters', 'picture': 'https://example.com/picture.png'
+      });
+      await h.instance.userProfile.save();
+      await flushTick(60);
+
+      const ud: Record<string, Object> = parseUserDetails(h.network.findCallsWithParam('user_details=')[0].data);
+      expect(ud['name'] as string).assertEqual('a name of more than 24 characters');
+      expect(ud['picture'] as string).assertEqual('https://example.com/pict');
     });
 
     /**
