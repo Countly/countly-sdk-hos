@@ -583,6 +583,20 @@ export default function crashesTest() {
       }
     });
 
+    it('sdkInternalLimits_stackTraceSetters_cutTheCrashReport', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxStackTraceLinesPerThread(2).setMaxStackTraceLineLength(7);
+      });
+      const err: Error = new Error('boom');
+      err.stack = 'Error: boom\nframe-1 of the app\nframe-2 of the app';
+      await h.instance.crashes.recordHandledException(err, null);
+      await flushTick(60);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('crash=');
+      expect(calls.length).assertEqual(1);
+      const crash: Record<string, Object> = JSON.parse(parseQueryParams(calls[0].data)['crash']) as Record<string, Object>;
+      expect(crash['_error'] as string).assertEqual('Error: \nframe-1');
+    });
+
     it('recordHandled_supportedArraySegmentations', 0, async () => {
       // Android: recordHandledException_validateSupportedArrays, primitive
       // arrays are serialized as JSON arrays on the wire. HOS SegmentationValue
