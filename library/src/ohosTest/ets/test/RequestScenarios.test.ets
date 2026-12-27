@@ -3,6 +3,7 @@ import abilityDelegatorRegistry from '@ohos.app.ability.abilityDelegatorRegistry
 import { buildHarness, clearTestHarnesses, flushTick, Harness, parseQueryParams, TestableCountlyConfig } from './TestHelpers';
 import { RecordedCall } from './doubles/FakeNetwork';
 import { SegmentationMap } from '../../../main/ets/types/Types';
+import { UserProfileApi } from '../../../main/ets/api/UserProfileApi';
 
 /*
  * In each request scenario the SDK sends the requests api/requests/<scenario>.json records, with the values that change
@@ -17,6 +18,8 @@ const MASK: string = '<masked>';
 const MASKED_PARAMS: string[] = ['timestamp', 'hour', 'dow', 'tz', 'sdk_version', 'av', 'rr', 'checksum', 'checksum256', 'session_duration'];
 const JSON_PARAMS: string[] = ['events', 'metrics', 'user_details', 'crash', 'consent', 'hc'];
 const MASKED_EVENT_FIELDS: string[] = ['timestamp', 'hour', 'dow', 'id', 'pvid', 'cvid', 'peid'];
+/** The events whose duration is the time that passed in the run. */
+const TIMED_KEYS: string[] = ['[CLY]_view', 'early', 'timed'];
 const MASKED_CRASH_FIELDS: string[] = ['_error', '_run', '_os', '_os_version', '_resolution', '_density', '_locale', '_device', '_device_type', '_manufacture', '_manufacturer', '_cpu', '_opengl', '_ram_current', '_ram_total', '_disk_current', '_disk_total', '_bat', '_orientation', '_root', '_online', '_muted', '_background'];
 const MAX_INT: number = 2147483647;
 const RECORD_PREFIX: string = 'COUNTLY_REQUEST_RECORD ';
@@ -67,7 +70,7 @@ function maskedJson(name: string, value: Object | null): Object | null {
         continue;
       }
       const event: Record<string, Object | null> = events[i] as Record<string, Object | null>;
-      items.push(masked(event, event['key'] === '[CLY]_view' ? MASKED_EVENT_FIELDS.concat(['dur']) : MASKED_EVENT_FIELDS));
+      items.push(masked(event, TIMED_KEYS.indexOf(event['key'] as string) !== -1 ? MASKED_EVENT_FIELDS.concat(['dur']) : MASKED_EVENT_FIELDS));
     }
     return items;
   }
@@ -243,6 +246,134 @@ export default function requestScenariosTest() {
         await h.instance.deviceId.changeWithoutMerge('parity-device-003');
         await h.instance.events.recordEvent('after_new_id');
         await h.instance.sessions.endSession();
+      });
+    });
+
+    it('user-change', 0, async () => {
+      await runScenario('user-change', null, async (h: Harness): Promise<void> => {
+        await h.instance.sessions.beginSession();
+        await h.instance.views.startView('Home');
+        h.instance.events.startEvent('timed');
+        await settle(h);
+        h.instance.crashes.addCrashBreadcrumb('step of the old user');
+        h.instance.userProfile.setProperty('color', 'red');
+        await h.instance.deviceId.changeWithoutMerge('parity-device-002');
+        await h.instance.events.endEvent('timed');
+        await h.instance.events.recordEvent('of_new_user');
+        h.instance.userProfile.setProperty('size', 1);
+        await h.instance.userProfile.save();
+        await h.instance.crashes.recordHandledException(new Error('of the new user'));
+        await h.instance.sessions.endSession();
+      });
+    });
+
+    it('user-properties', 0, async () => {
+      await runScenario('user-properties', null, async (h: Harness): Promise<void> => {
+        const user: UserProfileApi = h.instance.userProfile;
+        user.setProperty('plan', 'free');
+        user.setProperty('plan', 'pro');
+        user.increment('visits');
+        user.incrementBy('visits', 2);
+        user.multiply('factor', 2);
+        user.multiply('factor', 3);
+        user.saveMax('highest', 5);
+        user.saveMax('highest', 9);
+        user.saveMax('highest', 7);
+        user.saveMin('lowest', 5);
+        user.saveMin('lowest', 2);
+        user.saveMin('lowest', 3);
+        user.setOnce('first', 'a');
+        user.setOnce('first', 'b');
+        user.push('colors', 'red');
+        user.push('colors', 'blue');
+        user.pushUnique('tags', 'new');
+        user.pushUnique('tags', 'paid');
+        user.pull('sizes', 'small');
+        user.pull('sizes', 'large');
+        user.setProperty('city', '');
+        user.setProperty('nothing', null);
+        user.setProperty('broken', Number.NaN);
+        await user.save();
+        await user.save();
+        user.setProperty('score', 1);
+        user.increment('score');
+        user.setProperty('score', 5);
+        await user.save();
+      });
+    });
+
+    it('second-session', 0, async () => {
+      await runScenario('second-session', null, async (h: Harness): Promise<void> => {
+        await h.instance.sessions.beginSession();
+        await h.instance.views.startView('First');
+        await h.instance.sessions.endSession();
+        await h.instance.sessions.beginSession();
+        await h.instance.views.startView('Second');
+        await h.instance.views.startView('Third');
+        await h.instance.sessions.endSession();
+      });
+    });
+
+    it('two-crashes', 0, async () => {
+      await runScenario('two-crashes', null, async (h: Harness): Promise<void> => {
+        h.instance.crashes.addCrashBreadcrumb('step one');
+        const segmentation: SegmentationMap = { 'tier': 'gold' };
+        await h.instance.crashes.recordHandledException(new Error('first crash'), segmentation);
+        h.instance.crashes.addCrashBreadcrumb('step two');
+        await h.instance.crashes.recordHandledException(new Error('second crash'));
+      });
+    });
+
+    it('consent-removed', 0, async () => {
+      await runScenario('consent-removed', (cfg: TestableCountlyConfig): void => { cfg.consent.setRequiresConsent(true); },
+        async (h: Harness): Promise<void> => {
+          const features: string[] = ['users', 'events', 'views', 'crashes'];
+          h.instance.crashes.addCrashBreadcrumb('before the consent');
+          h.instance.userProfile.setProperty('early', 1);
+          await h.instance.views.startView('Early');
+          h.instance.events.startEvent('early');
+          await settle(h);
+          h.instance.consentModule.giveConsent(['sessions']);
+          h.instance.consentModule.giveConsent(features);
+          await h.instance.events.endEvent('early');
+          await h.instance.sessions.beginSession();
+          await h.instance.views.startView('Home');
+          h.instance.events.startEvent('timed');
+          h.instance.crashes.addCrashBreadcrumb('with the consent');
+          await settle(h);
+          h.instance.userProfile.setProperty('late', 1);
+          h.instance.consentModule.removeConsent(['users']);
+          h.instance.consentModule.removeConsent(features);
+          await h.instance.views.startView('After');
+          await h.instance.events.endEvent('timed');
+          await h.instance.userProfile.save();
+          await settle(h);
+          h.instance.consentModule.giveConsent(features);
+          await h.instance.events.recordEvent('after_all');
+          await h.instance.events.endEvent('timed');
+          await h.instance.userProfile.save();
+          await h.instance.crashes.recordHandledException(new Error('after all'));
+          await h.instance.sessions.endSession();
+        });
+    });
+
+    it('limits', 0, async () => {
+      await runScenario('limits', (cfg: TestableCountlyConfig): void => {
+        cfg.sdkInternalLimits.setMaxKeyLength(10).setMaxValueSize(20).setMaxSegmentationValues(5);
+      }, async (h: Harness): Promise<void> => {
+        const special: SegmentationMap = {
+          'quotes': 'a\'"b\\c', 'signs': 'a&b=c+d%20e', 'lines': 'a\nb', 'time': '2026-01-02T03:04Z', 'emoji': '\u{1F600}'
+        };
+        await h.instance.events.recordEvent('special', special);
+        const long: SegmentationMap = { 'a_long_name_of_a_value': 'a text of 20 letters and more' };
+        await h.instance.events.recordEvent('a_long_key_of_an_event', long);
+        const many: SegmentationMap = { 's1': 1, 's2': 2, 's3': 3, 's4': 4, 's5': 5, 's6': 6, 's7': 7 };
+        await h.instance.events.recordEvent('many', many);
+        const partly: SegmentationMap = { 'good': 'yes', 'nothing': null, 'broken': Number.NaN };
+        await h.instance.events.recordEvent('partly', partly);
+        await h.instance.events.recordEvent('negative', null, -2, -1.5, -3);
+        await h.instance.events.recordEvent('zero', null, 0);
+        await h.instance.events.recordEvent('');
       });
     });
   });
