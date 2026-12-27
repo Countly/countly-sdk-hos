@@ -117,7 +117,7 @@ function printRecord(name: string, record: string): void {
 
 /**
  * Moves the recorded events into the request queue and waits until the SDK has sent everything it queued: the queue is
- * empty and no request came for half a second.
+ * empty, no consent change waits for its request, and no request came for half a second.
  */
 async function settle(h: Harness): Promise<void> {
   await h.instance.flushEvents();
@@ -126,7 +126,7 @@ async function settle(h: Harness): Promise<void> {
   let quietSince: number = started;
   while (Date.now() - started < 10000) {
     await flushTick(50);
-    if (h.instance.requestQueue.size() > 0 || h.network.calls.length !== count) {
+    if (h.instance.requestQueue.size() > 0 || h.instance.consentModule.hasActiveTimers() || h.network.calls.length !== count) {
       count = h.network.calls.length;
       quietSince = Date.now();
     } else if (Date.now() - quietSince > 500) {
