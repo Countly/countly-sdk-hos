@@ -1,12 +1,27 @@
 import { describe, it, expect } from '@ohos/hypium';
 import common from '@ohos.app.ability.common';
-import { CountlyConfig } from '../../../main/ets/CountlyConfig';
+import { CountlyConfig, SdkInternalLimitsConfig } from '../../../main/ets/CountlyConfig';
 import { ContentStatus, CrashData, LogLevel, LogListener, MessagingProvider, PushActionHandler, PushTestMode, SegmentationMap, WebViewDisplayOption } from '../../../main/ets/types/Types';
 import { ModuleBase } from '../../../main/ets/internal/ModuleBase';
 import { InternalConfig } from '../../../main/ets/internal/InternalConfig';
 import { buildHarness, Harness, TestableCountlyConfig } from './TestHelpers';
 
 function ctx(): common.Context { return {} as common.Context; }
+
+/** Sets every limit of the config to the same value. */
+function setAllLimits(cfg: TestableCountlyConfig, value: number): void {
+  cfg.sdkInternalLimits.setMaxKeyLength(value).setMaxValueSize(value).setMaxValueSizePicture(value)
+    .setMaxSegmentationValues(value).setMaxBreadcrumbCount(value).setMaxStackTraceLinesPerThread(value)
+    .setMaxStackTraceLineLength(value);
+}
+
+/** Every limit of the config, joined in the order in which setAllLimits sets them. */
+function allLimits(cfg: TestableCountlyConfig): string {
+  const limits: SdkInternalLimitsConfig = cfg.sdkInternalLimits;
+  const values: (number | null)[] = [limits.maxKeyLength, limits.maxValueSize, limits.maxValueSizePicture,
+    limits.maxSegmentationValues, limits.maxBreadcrumbCount, limits.maxStackTraceLinesPerThread, limits.maxStackTraceLineLength];
+  return values.map((value: number | null): string => `${value}`).join(',');
+}
 
 export default function countlyConfigTest() {
   describe('CountlyConfigTest', () => {
@@ -239,19 +254,17 @@ export default function countlyConfigTest() {
       const missing: number = (JSON.parse('{}') as Record<string, number>)['limit'];
       const invalid: number[] = [0, -5, NaN, Infinity, 2.5, missing];
       for (let i = 0; i < invalid.length; i++) {
-        cfg.sdkInternalLimits.setMaxKeyLength(invalid[i]).setMaxBreadcrumbCount(invalid[i]);
+        setAllLimits(cfg, invalid[i]);
       }
-      expect(cfg.sdkInternalLimits.maxKeyLength).assertNull();
-      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertNull();
-      cfg.sdkInternalLimits.setMaxKeyLength(1).setMaxBreadcrumbCount(1);
-      expect(cfg.sdkInternalLimits.maxKeyLength).assertEqual(1);
-      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(1);
-      cfg.sdkInternalLimits.setMaxKeyLength(40).setMaxBreadcrumbCount(20);
+      expect(allLimits(cfg)).assertEqual('null,null,null,null,null,null,null');
+      setAllLimits(cfg, 1);
+      expect(allLimits(cfg)).assertEqual('1,1,1,1,1,1,1');
+      cfg.sdkInternalLimits.setMaxKeyLength(40).setMaxValueSize(41).setMaxValueSizePicture(42).setMaxSegmentationValues(43)
+        .setMaxBreadcrumbCount(44).setMaxStackTraceLinesPerThread(45).setMaxStackTraceLineLength(46);
       for (let i = 0; i < invalid.length; i++) {
-        cfg.sdkInternalLimits.setMaxKeyLength(invalid[i]).setMaxBreadcrumbCount(invalid[i]);
+        setAllLimits(cfg, invalid[i]);
       }
-      expect(cfg.sdkInternalLimits.maxKeyLength).assertEqual(40);
-      expect(cfg.sdkInternalLimits.maxBreadcrumbCount).assertEqual(20);
+      expect(allLimits(cfg)).assertEqual('40,41,42,43,44,45,46');
     });
 
     /** SessionsConfig.setUpdateIntervalSec clamps to at least 1. */

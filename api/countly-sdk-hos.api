@@ -275,8 +275,18 @@ RetrieveFeedbackWidgets: export type RetrieveFeedbackWidgets = (widgets: Countly
 SdkInternalLimitsConfig class
 SdkInternalLimitsConfig: maxBreadcrumbCount: number | null;
 SdkInternalLimitsConfig: maxKeyLength: number | null;
+SdkInternalLimitsConfig: maxSegmentationValues: number | null;
+SdkInternalLimitsConfig: maxStackTraceLineLength: number | null;
+SdkInternalLimitsConfig: maxStackTraceLinesPerThread: number | null;
+SdkInternalLimitsConfig: maxValueSize: number | null;
+SdkInternalLimitsConfig: maxValueSizePicture: number | null;
 SdkInternalLimitsConfig: setMaxBreadcrumbCount(maxBreadcrumbCount: number): SdkInternalLimitsConfig;
 SdkInternalLimitsConfig: setMaxKeyLength(maxKeyLength: number): SdkInternalLimitsConfig;
+SdkInternalLimitsConfig: setMaxSegmentationValues(maxSegmentationValues: number): SdkInternalLimitsConfig;
+SdkInternalLimitsConfig: setMaxStackTraceLineLength(maxStackTraceLineLength: number): SdkInternalLimitsConfig;
+SdkInternalLimitsConfig: setMaxStackTraceLinesPerThread(maxStackTraceLinesPerThread: number): SdkInternalLimitsConfig;
+SdkInternalLimitsConfig: setMaxValueSize(maxValueSize: number): SdkInternalLimitsConfig;
+SdkInternalLimitsConfig: setMaxValueSizePicture(maxValueSizePicture: number): SdkInternalLimitsConfig;
 SegmentationMap type
 SegmentationMap: export type SegmentationMap = Record<string, SegmentationValue>;
 SegmentationValue type

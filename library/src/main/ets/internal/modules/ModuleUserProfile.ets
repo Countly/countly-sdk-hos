@@ -6,7 +6,6 @@ import { ListingFilters } from '../ServerConfig';
 import { ConsentChangeSource, CountlyFeature, SegmentationMap, SegmentationValue } from '../../types/Types';
 
 const PREDEFINED_KEYS: string[] = ['name', 'username', 'email', 'organization', 'phone', 'picture', 'gender', 'byear'];
-const PICTURE_MAX_LEN: number = 4096;
 const NUMBER_MODIFIERS: string[] = ['$inc', '$mul', '$max', '$min'];
 const ARRAY_MODIFIERS: string[] = ['$push', '$addToSet', '$pull'];
 // The server stores longer numbers as text, so a combined value stays within this.
@@ -145,7 +144,7 @@ export class ModuleUserProfile extends ModuleBase {
       const value: SegmentationValue = Array.isArray(given) ? (given as string[]).slice() : given;
       if (PREDEFINED_KEYS.indexOf(key) !== -1) {
         if (typeof value === 'string') {
-          const maxLen: number = key === 'picture' ? PICTURE_MAX_LEN : this.config.limits.maxValueSize;
+          const maxLen: number = key === 'picture' ? this.config.limits.maxValueSizePicture : this.config.limits.maxValueSize;
           this.predefined.set(key, value.length === 0 ? '' : Utils.truncate(value, maxLen));
         } else {
           this.predefined.set(key, value);

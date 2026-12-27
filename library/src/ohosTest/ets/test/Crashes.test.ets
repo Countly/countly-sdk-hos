@@ -372,6 +372,39 @@ export default function crashesTest() {
       expect(obMatch !== null && parseInt(obMatch[1]) > 0).assertTrue();
     });
 
+    it('globalCrashFilter_changesManufacturer', 0, async () => {
+      // The filter knows the manufacturer as `_manufacturer`, the server reads it in a crash only as `_manufacture`.
+      const seen: Object[] = [];
+      const h: Harness = await buildHarness((cfg) => {
+        cfg.crashes.setGlobalCrashFilterCallback((crash: CrashData): boolean => {
+          seen.push(crash.crashMetrics['_manufacturer']);
+          crash.crashMetrics['_manufacturer'] = 'changed';
+          return false;
+        });
+      });
+      await h.instance.crashes.recordHandledException(new Error('Some message'), null);
+      await flushTick(60);
+      const decoded = decodeURIComponent(h.network.findCallsWithParam('crash=')[0].data);
+      expect(seen.length === 1 && seen[0] !== undefined).assertTrue();
+      expect(decoded.indexOf('"_manufacture":"changed"') !== -1).assertTrue();
+      expect(decoded.indexOf('"_manufacturer"') === -1).assertTrue();
+    });
+
+    it('globalCrashFilter_ownManufactureIsKept', 0, async () => {
+      // A filter can also name the manufacturer for the server itself.
+      const h: Harness = await buildHarness((cfg) => {
+        cfg.crashes.setGlobalCrashFilterCallback((crash: CrashData): boolean => {
+          crash.crashMetrics['_manufacture'] = 'own';
+          return false;
+        });
+      });
+      await h.instance.crashes.recordHandledException(new Error('Some message'), null);
+      await flushTick(60);
+      const decoded = decodeURIComponent(h.network.findCallsWithParam('crash=')[0].data);
+      expect(decoded.indexOf('"_manufacture":"own"') !== -1).assertTrue();
+      expect(decoded.indexOf('"_manufacturer"') === -1).assertTrue();
+    });
+
     it('globalCrashFilter_returningFalse_noObChange', 0, async () => {
       // Android: recordHandledException_basic, filter returns false and does
       // not mutate. _ob must be 0 because nothing changed.
@@ -583,6 +616,20 @@ export default function crashesTest() {
       }
     });
 
+    it('sdkInternalLimits_stackTraceSetters_cutTheCrashReport', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxStackTraceLinesPerThread(2).setMaxStackTraceLineLength(7);
+      });
+      const err: Error = new Error('boom');
+      err.stack = 'Error: boom\nframe-1 of the app\nframe-2 of the app';
+      await h.instance.crashes.recordHandledException(err, null);
+      await flushTick(60);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('crash=');
+      expect(calls.length).assertEqual(1);
+      const crash: Record<string, Object> = JSON.parse(parseQueryParams(calls[0].data)['crash']) as Record<string, Object>;
+      expect(crash['_error'] as string).assertEqual('Error: \nframe-1');
+    });
+
     it('recordHandled_supportedArraySegmentations', 0, async () => {
       // Android: recordHandledException_validateSupportedArrays, primitive
       // arrays are serialized as JSON arrays on the wire. HOS SegmentationValue
@@ -667,7 +714,8 @@ export default function crashesTest() {
       expect(decoded.indexOf('"_os":"q12"') !== -1).assertTrue();
       expect(decoded.indexOf('"_os_version":"w12"') !== -1).assertTrue();
       expect(decoded.indexOf('"_app_version":"r12"') !== -1).assertTrue();
-      expect(decoded.indexOf('"_manufacturer":"t12"') !== -1).assertTrue();
+      expect(decoded.indexOf('"_manufacture":"t12"') !== -1).assertTrue();
+      expect(decoded.indexOf('"_manufacturer"') === -1).assertTrue();
     });
 
     it('crashPayload_containsRunDuration', 0, async () => {

@@ -2,6 +2,7 @@
 
 * Added "CountlyConfig.sdkInternalLimits.setMaxKeyLength(maxKeyLength)" to limit the length of event keys, view names, segmentation keys and custom user property keys. Longer keys are truncated. The default stays 128, and the key length limit of the SDK Behavior Settings overrides it.
 * Added "CountlyConfig.sdkInternalLimits.setMaxBreadcrumbCount(maxBreadcrumbCount)" to limit how many crash breadcrumbs are kept. When the limit is reached, the oldest breadcrumb is removed. The default stays 100, and the breadcrumb count limit of the SDK Behavior Settings overrides it.
+* Added "setMaxValueSize", "setMaxValueSizePicture", "setMaxSegmentationValues", "setMaxStackTraceLinesPerThread" and "setMaxStackTraceLineLength" to "CountlyConfig.sdkInternalLimits" to set the other size limits of the SDK. The defaults stay the same.
 * Added method usage and log codes to the SDK health check.
 * Log lines now use the levels of the SDK development guide.
 * Offline mode now follows the SDK development guide: data is recorded under the placeholder device ID "CLYTemporaryDeviceID" and nothing is sent until offline mode ends. Start in it with "CountlyConfig.deviceId.enableOfflineMode()", and enter or leave it with "countly.deviceId.enableOfflineMode()" and "countly.deviceId.disableOfflineMode(deviceId)".
@@ -44,6 +45,7 @@
 * Mitigated an issue where "countly.stop()" lost user property changes that were not saved yet, events the app did not wait for, and events recorded while others were being stored.
 * Mitigated an issue where "countly.halt()" could still send waiting data, or store it again after the wipe, so that the next start sent it.
 * Mitigated an issue where events collected in unknown consent mode could be sent after all consents were refused.
+* Mitigated an issue where crash reports did not show the manufacturer of the device.
 
 ## 26.1.0
 

@@ -178,14 +178,30 @@ export class EventsConfig {
 }
 
 /**
+ * Checks a value that an SdkInternalLimitsConfig setter got. Returns it when it
+ * is a whole number of at least 1. Any other value is ignored with a warning,
+ * and the `current` one stays.
+ */
+function checkedLimit(setter: string, given: number, current: number | null): number | null {
+  if (Limits.isValid(given)) return given;
+  console.warn(`[Countly] SdkInternalLimitsConfig ${setter}, ${given} is not a whole number of at least 1, ignored`);
+  return current;
+}
+
+/**
  * SDK internal limits sub-config. Exposed under `CountlyConfig.sdkInternalLimits`
  * to match the dev guide API shape. A limit left unset (null) keeps the SDK
  * default from `Limits`; SDK Behavior Settings from the server override any
- * value set here.
+ * value set here, except the picture limit, which has no server setting.
  */
 export class SdkInternalLimitsConfig {
   public maxKeyLength: number | null = null;
+  public maxValueSize: number | null = null;
+  public maxValueSizePicture: number | null = null;
+  public maxSegmentationValues: number | null = null;
   public maxBreadcrumbCount: number | null = null;
+  public maxStackTraceLinesPerThread: number | null = null;
+  public maxStackTraceLineLength: number | null = null;
 
   /**
    * Set the maximum length of the keys the SDK records: event keys, view
@@ -195,11 +211,39 @@ export class SdkInternalLimitsConfig {
    * is ignored with a warning.
    */
   public setMaxKeyLength(maxKeyLength: number): SdkInternalLimitsConfig {
-    if (!Limits.isValid(maxKeyLength)) {
-      console.warn(`[Countly] SdkInternalLimitsConfig setMaxKeyLength, ${maxKeyLength} is not a whole number of at least 1, ignored`);
-      return this;
-    }
-    this.maxKeyLength = maxKeyLength;
+    this.maxKeyLength = checkedLimit('setMaxKeyLength', maxKeyLength, this.maxKeyLength);
+    return this;
+  }
+
+  /**
+   * Set the maximum length of the text values the SDK records: segmentation
+   * values, user properties except the picture, breadcrumbs and answers to
+   * feedback widgets. Longer values are truncated. The default is 256. Only a
+   * whole number of at least 1 is accepted, any other value is ignored with a
+   * warning.
+   */
+  public setMaxValueSize(maxValueSize: number): SdkInternalLimitsConfig {
+    this.maxValueSize = checkedLimit('setMaxValueSize', maxValueSize, this.maxValueSize);
+    return this;
+  }
+
+  /**
+   * Set the maximum length of the user property "picture", which is a URL.
+   * A longer one is truncated. The default is 4096. Only a whole number of at
+   * least 1 is accepted, any other value is ignored with a warning.
+   */
+  public setMaxValueSizePicture(maxValueSizePicture: number): SdkInternalLimitsConfig {
+    this.maxValueSizePicture = checkedLimit('setMaxValueSizePicture', maxValueSizePicture, this.maxValueSizePicture);
+    return this;
+  }
+
+  /**
+   * Set how many segmentation entries an event, a view or a crash can have.
+   * Entries over the limit are dropped. The default is 100. Only a whole number
+   * of at least 1 is accepted, any other value is ignored with a warning.
+   */
+  public setMaxSegmentationValues(maxSegmentationValues: number): SdkInternalLimitsConfig {
+    this.maxSegmentationValues = checkedLimit('setMaxSegmentationValues', maxSegmentationValues, this.maxSegmentationValues);
     return this;
   }
 
@@ -210,11 +254,27 @@ export class SdkInternalLimitsConfig {
    * value is ignored with a warning.
    */
   public setMaxBreadcrumbCount(maxBreadcrumbCount: number): SdkInternalLimitsConfig {
-    if (!Limits.isValid(maxBreadcrumbCount)) {
-      console.warn(`[Countly] SdkInternalLimitsConfig setMaxBreadcrumbCount, ${maxBreadcrumbCount} is not a whole number of at least 1, ignored`);
-      return this;
-    }
-    this.maxBreadcrumbCount = maxBreadcrumbCount;
+    this.maxBreadcrumbCount = checkedLimit('setMaxBreadcrumbCount', maxBreadcrumbCount, this.maxBreadcrumbCount);
+    return this;
+  }
+
+  /**
+   * Set how many lines of a stack trace a crash report has for each thread. The
+   * lines after the limit are dropped. The default is 30. Only a whole number of
+   * at least 1 is accepted, any other value is ignored with a warning.
+   */
+  public setMaxStackTraceLinesPerThread(maxStackTraceLinesPerThread: number): SdkInternalLimitsConfig {
+    this.maxStackTraceLinesPerThread = checkedLimit('setMaxStackTraceLinesPerThread', maxStackTraceLinesPerThread, this.maxStackTraceLinesPerThread);
+    return this;
+  }
+
+  /**
+   * Set the maximum length of each stack trace line in a crash report. Longer
+   * lines are truncated. The default is 200. Only a whole number of at least 1
+   * is accepted, any other value is ignored with a warning.
+   */
+  public setMaxStackTraceLineLength(maxStackTraceLineLength: number): SdkInternalLimitsConfig {
+    this.maxStackTraceLineLength = checkedLimit('setMaxStackTraceLineLength', maxStackTraceLineLength, this.maxStackTraceLineLength);
     return this;
   }
 }

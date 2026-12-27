@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect } from '@ohos/hypium';
-import { buildHarness, flushTick, Harness, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder, recordWithoutWaiting } from './TestHelpers';
+import { buildHarness, flushTick, Harness, assertAllRecordedCallsValid, clearTestHarnesses, assertWireOrder, parseQueryParams, recordWithoutWaiting } from './TestHelpers';
 import { RecordedCall } from './doubles/FakeNetwork';
 import { FilterList } from '../../../main/ets/internal/ServerConfig';
 import { SegmentationMap } from '../../../main/ets/types/Types';
@@ -484,6 +484,23 @@ export default function eventsTest() {
       expect(call !== undefined).assertTrue();
       expect(call.data.indexOf('%22key%22%3A%22eve%22') !== -1).assertTrue();
       expect(call.data.indexOf('%22seg%22%3A%22segment_value%22') !== -1).assertTrue();
+    });
+
+    it('internalLimits_setMaxValueSizeAndSegmentationValues_limitTheSegmentation', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => {
+        cfg.events.setQueueSizeToSend(1);
+        cfg.sdkInternalLimits.setMaxValueSize(4).setMaxSegmentationValues(2);
+      });
+      const seg: SegmentationMap = { 'first': 'overlong', 'second': 'overlong', 'third': 'overlong' };
+      await h.instance.events.recordEvent('event_key', seg, 1, 0, 0);
+      await flushTick(60);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('events=');
+      expect(calls.length).assertEqual(1);
+      const events: Record<string, Object>[] = JSON.parse(parseQueryParams(calls[0].data)['events']) as Record<string, Object>[];
+      const sent: Record<string, Object> = events[0]['segmentation'] as Record<string, Object>;
+      const keys: string[] = Object.keys(sent);
+      expect(keys.length).assertEqual(2);
+      for (let i = 0; i < keys.length; i++) expect(sent[keys[i]] as string).assertEqual('over');
     });
 
     it('internalLimits_segmentation_truncatesKeys', 0, async () => {

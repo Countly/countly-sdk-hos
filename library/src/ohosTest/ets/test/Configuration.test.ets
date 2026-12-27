@@ -183,15 +183,49 @@ export default function configurationTest() {
         const warnings: string[] = [];
         const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
           cfg.sdkInternalLimits.maxKeyLength = invalid[i];
+          cfg.sdkInternalLimits.maxValueSize = invalid[i];
+          cfg.sdkInternalLimits.maxValueSizePicture = invalid[i];
+          cfg.sdkInternalLimits.maxSegmentationValues = invalid[i];
           cfg.sdkInternalLimits.maxBreadcrumbCount = invalid[i];
+          cfg.sdkInternalLimits.maxStackTraceLinesPerThread = invalid[i];
+          cfg.sdkInternalLimits.maxStackTraceLineLength = invalid[i];
           cfg.logging.setListener((message: string, level: LogLevel): void => {
             if (level === LogLevel.WARNING && message.indexOf('sdkInternalLimits') !== -1) warnings.push(message);
           });
         });
         expect(h.instance.config.limits.maxKeyLength).assertEqual(128);
+        expect(h.instance.config.limits.maxValueSize).assertEqual(256);
+        expect(h.instance.config.limits.maxValueSizePicture).assertEqual(4096);
+        expect(h.instance.config.limits.maxSegmentationValues).assertEqual(100);
         expect(h.instance.config.limits.maxBreadcrumbCount).assertEqual(100);
-        expect(warnings.length).assertEqual(2);
+        expect(h.instance.config.limits.maxStackTraceLinesPerThread).assertEqual(30);
+        expect(h.instance.config.limits.maxStackTraceLineLength).assertEqual(200);
+        expect(warnings.length).assertEqual(7);
       }
+    });
+
+    it('sdkInternalLimits_valueSegmentationAndStackTraceLimits_replaceDefaults_belowBehaviorSettings', 0, async () => {
+      const devSet: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxValueSize(20).setMaxValueSizePicture(21).setMaxSegmentationValues(22)
+          .setMaxStackTraceLinesPerThread(23).setMaxStackTraceLineLength(24);
+      });
+      expect(devSet.instance.config.limits.maxValueSize).assertEqual(20);
+      expect(devSet.instance.config.limits.maxValueSizePicture).assertEqual(21);
+      expect(devSet.instance.config.limits.maxSegmentationValues).assertEqual(22);
+      expect(devSet.instance.config.limits.maxStackTraceLinesPerThread).assertEqual(23);
+      expect(devSet.instance.config.limits.maxStackTraceLineLength).assertEqual(24);
+
+      const inner: Record<string, Object> = { 'lvs': 30, 'lsv': 32, 'ltlpt': 33, 'ltl': 34 };
+      const overridden: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
+        cfg.sdkInternalLimits.setMaxValueSize(20).setMaxValueSizePicture(21).setMaxSegmentationValues(22)
+          .setMaxStackTraceLinesPerThread(23).setMaxStackTraceLineLength(24);
+        cfg.setSDKBehaviorSettings(buildSbsBody(inner));
+      });
+      expect(overridden.instance.config.limits.maxValueSize).assertEqual(30);
+      expect(overridden.instance.config.limits.maxValueSizePicture).assertEqual(21);
+      expect(overridden.instance.config.limits.maxSegmentationValues).assertEqual(32);
+      expect(overridden.instance.config.limits.maxStackTraceLinesPerThread).assertEqual(33);
+      expect(overridden.instance.config.limits.maxStackTraceLineLength).assertEqual(34);
     });
 
     it('sdkInternalLimits_setMaxBreadcrumbCount_replacesDefault_belowBehaviorSettings', 0, async () => {

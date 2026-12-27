@@ -5,6 +5,7 @@
 export class Limits {
   public maxKeyLength: number = 128;
   public maxValueSize: number = 256;
+  public maxValueSizePicture: number = 4096;
   public maxSegmentationValues: number = 100;
   public maxBreadcrumbCount: number = 100;
   public maxStackTraceLinesPerThread: number = 30;
