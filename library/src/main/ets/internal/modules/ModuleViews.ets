@@ -149,9 +149,9 @@ export class ModuleViews extends ModuleBase {
 
   /**
    * Starts the automatic view of the screen on display. It does not come on display again when another user comes or when
-   * the "views" consent is given.
+   * the "views" consent is given. Called once every module reacted, so that a session that begins then comes first.
    */
-  private async startShownScreen(): Promise<void> {
+  public async startShownScreen(): Promise<void> {
     if (this.shownScreen.length === 0 || !this.config.serverConfig.automaticViewTrackingEnabled) return;
     await this.startAutomaticView(this.shownScreen);
   }
@@ -359,7 +359,7 @@ export class ModuleViews extends ModuleBase {
     }
   }
 
-  public override async onConsentChanged(added: string[], removed: string[], _source: ConsentChangeSource): Promise<void> {
+  public override async onConsentChanged(_added: string[], removed: string[], _source: ConsentChangeSource): Promise<void> {
     // The running views ended in `consentWillChange`, unless view tracking is off.
     const viewsRevoked: boolean = removed.indexOf(CountlyFeature.VIEWS) !== -1;
     const sessionsRevoked: boolean = removed.indexOf(CountlyFeature.SESSIONS) !== -1;
@@ -383,15 +383,12 @@ export class ModuleViews extends ModuleBase {
     if (removed.indexOf(CountlyFeature.USERS) !== -1) {
       this.lastOrientationMode = '';
     }
-    if (added.indexOf(CountlyFeature.VIEWS) !== -1) await this.startShownScreen();
   }
 
   public override async onDeviceIdChangedNotMerged(_oldId: string, _newId: string): Promise<void> {
     // Device id switched without merge → new user. Drop the dedupe so the
     // new user's first orientation event always fires.
     this.lastOrientationMode = '';
-    // The views ended with the previous user. Only the one of the screen on display starts again.
-    await this.startShownScreen();
   }
 
   public override onEnterBackground(): void {

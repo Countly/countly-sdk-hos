@@ -1192,10 +1192,8 @@ export default function userProfileTest() {
     });
 
     /**
-     * 3. 202_CR_CNG_A, consent required, none given. No consent snapshot
-     * (no diff vs. the default denied state), no user_details.
-     * HOS: no init-time location erasure request (ModuleLocation has no
-     * onInit path), so unlike Android we expect 0 requests total here.
+     * 3. 202_CR_CNG_A, consent required, none given. The consent state at the
+     * end of init, no user_details.
      */
     it('scUP_UP_202_CR_CNG_A', 0, async () => {
       const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
@@ -1206,8 +1204,7 @@ export default function userProfileTest() {
       await flushTick(1200);
 
       expect(h.network.findCallsWithParam('user_details=').length).assertEqual(0);
-      expect(h.network.findCallsWithParam('consent=').length).assertEqual(0);
-      // HOS: no init-side location erasure; Android emits one, HOS does not.
+      expect(h.network.findCallsWithParam('consent=').length).assertEqual(1);
     });
 
     /**
@@ -1277,7 +1274,7 @@ export default function userProfileTest() {
 
     /**
      * 6. 206_CR_CNG_A, consent required, none given. Events / setProperty
-     * produce no wire traffic.
+     * produce no wire traffic, only the init sends the consent state.
      */
     it('scUP_UP_206_CR_CNG_A', 0, async () => {
       const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
@@ -1295,7 +1292,7 @@ export default function userProfileTest() {
       await flushTick(1200);
 
       expect(h.network.findCallsWithParam('user_details=').length).assertEqual(0);
-      expect(h.network.findCallsWithParam('consent=').length).assertEqual(0);
+      expect(h.network.findCallsWithParam('consent=').length).assertEqual(1);
     });
 
     /**
@@ -1416,8 +1413,9 @@ export default function userProfileTest() {
 
     /**
      * 9. 209_CR_CNG_M, manual sessions, consent required + none given.
-     * Only the device-id merge request should appear (merge doesn't require
-     * per-feature consent). No session, no user_details, no events.
+     * Only the consent state of the init and the device-id merge request
+     * should appear (merge doesn't require per-feature consent). No session,
+     * no user_details, no events.
      */
     it('scUP_UP_209_CR_CNG_M', 0, async () => {
       const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => {
@@ -1445,7 +1443,7 @@ export default function userProfileTest() {
       expect(h.network.findCallsWithParam('user_details=').length).assertEqual(0);
       expect(h.network.findCallsWithParam('begin_session=1').length).assertEqual(0);
       expect(h.network.findCallsWithParam('end_session=1').length).assertEqual(0);
-      expect(h.network.findCallsWithParam('consent=').length).assertEqual(0);
+      expect(h.network.findCallsWithParam('consent=').length).assertEqual(1);
       // Merge ID request goes out regardless of feature consent.
       expect(h.network.findCallsWithParam('old_device_id=').length).assertEqual(1);
     });

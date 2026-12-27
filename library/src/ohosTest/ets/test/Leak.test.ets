@@ -155,7 +155,7 @@ export default function leakTest(): void {
       h.instance.consentModule.giveConsent(['events']);
       // Health check's setTimeout(0) and configuration's interval are
       // already armed from buildHarness's init path.
-      await flushTick(5);
+      await flushTick(60);
       // At this point at least one of the four owners should report active.
       // (HC's setTimeout(0) may have already fired into the queue, so we
       // don't strictly require this; the key assertion is the post-halt

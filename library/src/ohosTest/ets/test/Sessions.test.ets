@@ -121,11 +121,44 @@ export default function sessionsTest() {
       h.instance.lifecycleForeground();
       await flushTick(60);
       expect(h.network.findCallsWithParam('begin_session=1').length).assertEqual(0);
+      // Given in the foreground, the consent begins the session at once.
       h.instance.consentModule.giveConsent(['sessions']);
-      h.instance.lifecycleBackground();
-      h.instance.lifecycleForeground();
       await flushTick(60);
       expect(h.network.findCallsWithParam('begin_session=1').length).assertEqual(1);
+      h.instance.lifecycleBackground();
+      await flushTick(60);
+      expect(h.network.findCallsWithParam('end_session=1').length).assertEqual(1);
+
+      // Given in the background, the session waits for the foreground.
+      h.instance.consentModule.removeConsent(['sessions']);
+      h.instance.consentModule.giveConsent(['sessions']);
+      await flushTick(60);
+      expect(h.network.findCallsWithParam('begin_session=1').length).assertEqual(1);
+    });
+
+    it('nextUser_getsASessionWithItsFirstView_onceTheConsentIsGiven', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => {
+        cfg.events.setQueueSizeToSend(1);
+        cfg.views.enableAutomaticViewTracking();
+        cfg.consent.setRequiresConsent(true).giveAll();
+      });
+      h.instance.lifecycleForeground();
+      await h.instance.viewsModule.startAutomaticView('EntryAbility');
+      await h.instance.deviceId.changeWithoutMerge('nextUser');
+      await flushTick(60);
+      // The change removed the consents, so nothing begins yet.
+      expect(h.network.findCallsWithParam('begin_session=1').length).assertEqual(1);
+      expect(h.network.findCallsWithParam('EntryAbility').length).assertEqual(2);
+
+      h.network.reset();
+      h.instance.consentModule.giveConsent(['views', 'sessions']);
+      await flushTick(60);
+      assertWireOrder(h.network.calls, ['begin_session=1', 'EntryAbility']);
+      expect(h.network.findCallsWithParam('begin_session=1').length).assertEqual(1);
+      const views = h.network.findCallsWithParam('EntryAbility');
+      expect(views.length).assertEqual(1);
+      expect(decodeURIComponent(views[0].data).indexOf('"start":') !== -1).assertTrue();
+      expect(h.network.calls.every((c) => c.data.indexOf('device_id=nextUser') !== -1)).assertTrue();
     });
 
     it('manual_updateSessionWithoutActiveSession_isIgnored', 0, async () => {
@@ -435,12 +468,10 @@ export default function sessionsTest() {
       expect(endCalls[0].data.indexOf('session_duration=') !== -1).assertTrue();
     });
 
-    it('automatic_deviceIdChangeWithoutMerge_emitsEndSessionUnderOldId_thenResumes', 0, async () => {
-      // Mirror Android sdk/ModuleDeviceId.changeDeviceIdWithoutMergeInternal:140
-      // and scenario 20 of SDK_REQUEST_SCENARIOS.md: in automatic mode a
-      // changeWithoutMerge during an active session ships end_session=1 under
-      // the OLD device_id before the swap, then a fresh begin fires for the
-      // new id when the next foreground cycle replays.
+    it('automatic_deviceIdChangeWithoutMerge_emitsEndSessionUnderOldId_thenBeginsForTheNewId', 0, async () => {
+      // In automatic mode a changeWithoutMerge during an active session ships
+      // end_session=1 under the OLD device_id before the swap, then a fresh
+      // begin for the new id, without another foreground.
       const h: Harness = await buildHarness();
       h.instance.lifecycleForeground();
       await flushTick(60);
@@ -454,10 +485,7 @@ export default function sessionsTest() {
       expect(endCalls.length).assertEqual(1);
       expect(endCalls[0].data.indexOf(`device_id=${oldId}`) !== -1).assertTrue();
 
-      h.instance.lifecycleForeground();
-      await flushTick(60);
       const beginCalls = h.network.findCallsWithParam('begin_session=1');
-      // The fresh foreground begins a new session under the new id.
       expect(beginCalls.length).assertEqual(2);
       expect(beginCalls[1].data.indexOf('device_id=newID_2') !== -1).assertTrue();
     });
@@ -588,39 +616,27 @@ export default function sessionsTest() {
       //   (1) merge req -> newID with old_device_id=<initialId>
       //       [Android: orientation at index 1 or 2, HOS skips it]
       //   (3) end_session under newID (duration ~2s), caused by
-      //       changeWithoutMerge('newID_2') terminating the active session
-      //       silently; in Android this emits end under the previous id.
-      //   (4) begin_session under newID_2 on next foreground
+      //       changeWithoutMerge('newID_2')
+      //   (4) begin_session under newID_2, right after the change
       //   (5..) subsequent merge requests carry old_device_id from whatever
       //         the current id is at call time.
-      //
-      // On HOS, changeWithoutMerge during an active session runs
-      // ModuleSessions.onDeviceIdChangedNotMerged which calls
-      // endSessionInternal({emit:false}), so no end_session=1 is emitted
-      // for the without-merge steps. We therefore assert what HOS actually
-      // produces, which is the IDENTICAL-LOGIC translation of the Android
-      // flow under HOS session semantics.
 
-      // Exactly one begin_session from the initial foreground. The second
-      // foreground after a background→foreground cycle produces a 2nd begin.
-      // The final foreground (after changeWithMerge('newID') + bg + fg)
-      // produces a 3rd begin under 'newID'.
+      // One begin_session for each of the three foregrounds, and one for each
+      // of the two changes without merge.
       const beginCalls = h.network.findCallsWithParam('begin_session=1');
-      // lifecycleForeground called 3 times total; each non-balanced foreground
-      // produces one begin_session. Without-merge mid-session resets the
-      // lifecycleCounter to 0, so the next foreground re-begins.
-      expect(beginCalls.length >= 2).assertTrue();
+      expect(beginCalls.length).assertEqual(5);
+      expect(beginCalls[1].data.indexOf('device_id=newID_2') !== -1).assertTrue();
+      expect(beginCalls[2].data.indexOf('device_id=newID_2') !== -1).assertTrue();
 
       // Merge requests: changeWithMerge is called 3 times total. Each
       // produces a direct queue request with old_device_id.
       const mergeCalls = h.network.findCallsWithParam('old_device_id=');
       expect(mergeCalls.length).assertEqual(3);
 
-      // End session: only the explicit lifecycleBackground() transitions
-      // (2 of them) can emit end_session; without-merge transitions are
-      // silent. Android counts similar shape with orientation noise.
+      // End session: one for each of the two changes without merge, and one
+      // for each of the two backgrounds.
       const endCalls = h.network.findCallsWithParam('end_session=1');
-      expect(endCalls.length >= 1).assertTrue();
+      expect(endCalls.length).assertEqual(4);
     });
 
     it('SE_205_CR_CG_A_id_change', 0, async () => {
@@ -656,16 +672,10 @@ export default function sessionsTest() {
       const mergeCalls = h.network.findCallsWithParam('old_device_id=');
       expect(mergeCalls.length).assertEqual(3);
 
-      // changeWithoutMerge on HOS ends the session silently (emit=false),
-      // so the only end_session=1 we see is from explicit lifecycleBackground
-      // transitions while sessions consent is still active, that's the
-      // first bg after the initial merge kept the session going. After the
-      // first without-merge, sessions consent is cleared on HOS so no end
-      // is shipped even on subsequent backgrounds.
+      // The first change without merge ends the session and removes the
+      // consents, so no other session begins or ends after it.
       const endCalls = h.network.findCallsWithParam('end_session=1');
-      // At most one end corresponds to the background transition while
-      // the session (under merged id 'newID') was still consented.
-      expect(endCalls.length <= 1).assertTrue();
+      expect(endCalls.length).assertEqual(1);
     });
 
     it('SE_206_CR_CNG_A_id_change', 0, async () => {

@@ -41,6 +41,7 @@ import { RequestQueueApi } from './api/RequestQueueApi';
 import { ModuleBase } from './internal/ModuleBase';
 import {
   ConsentChangeSource,
+  CountlyFeature,
   ContentStatus,
   DeviceIdType,
   SegmentationMap
@@ -475,6 +476,8 @@ export class CountlyInstance implements SdkCore {
           this.captureRejection(`${lm.label}.onDeviceIdChangedNotMerged`, lm.module.onDeviceIdChangedNotMerged(oldId, newId))
         );
         await Promise.all(promises);
+        // The views ended with the previous user. Only the one of the screen on display starts again.
+        await this.captureRejection('views.startShownScreen', this.viewsModule.startShownScreen());
       }
       // The behavior settings fetch waits while offline mode is on, and goes out once it ends.
       if (oldId === TEMP_DEVICE_ID && !this.deviceIdModule.isTemporary()) this.configurationModule.triggerPostUcmRefresh();
@@ -671,6 +674,9 @@ export class CountlyInstance implements SdkCore {
       this.captureRejection(`${lm.label}.onConsentChanged`, lm.module.onConsentChanged(added, removed, source))
     );
     await Promise.all(promises);
+    if (added.indexOf(CountlyFeature.VIEWS) !== -1) {
+      await this.captureRejection('views.startShownScreen', this.viewsModule.startShownScreen());
+    }
   }
 
   /** The limit the config sets, or `current` when it sets none. An invalid one is ignored with a warning. */

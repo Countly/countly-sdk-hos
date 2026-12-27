@@ -48,6 +48,8 @@
 * Mitigated an issue where crash reports did not show the manufacturer of the device.
 * Mitigated an issue where running views recorded no end, and so no duration, when the device ID changed without merge or when the consent for "views" or "sessions" was removed.
 * Mitigated an issue where automatic view tracking did not record the screen on display after a device ID change without merge, or once the "views" consent was given.
+* Mitigated an issue where automatic sessions began only with the next foreground after a device ID change without merge, or once the "sessions" consent was given.
+* Mitigated an issue where the consent state was not sent at init when consent was required and none was given yet.
 * Mitigated an issue where a timed event that started without the "events" consent, or ran when that consent was removed, was recorded once the consent was given.
 * Mitigated an issue where "NaN" or infinity in an event or its segmentation was sent as null.
 * Mitigated an issue where a device ID change without merge removed the location of the previous user from the server.
