@@ -102,7 +102,6 @@
           "key": "partly",
           "peid": "<masked>",
           "segmentation": {
-            "broken": null,
             "good": "yes"
           },
           "timestamp": "<masked>"

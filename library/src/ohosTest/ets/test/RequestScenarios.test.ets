@@ -254,6 +254,8 @@ export default function requestScenariosTest() {
         await h.instance.sessions.beginSession();
         await h.instance.views.startView('Home');
         h.instance.events.startEvent('timed');
+        // the end of a view has no duration when less than a second passed
+        await flushTick(1100);
         await settle(h);
         h.instance.crashes.addCrashBreadcrumb('step of the old user');
         h.instance.userProfile.setProperty('color', 'red');
@@ -340,6 +342,8 @@ export default function requestScenariosTest() {
           await h.instance.views.startView('Home');
           h.instance.events.startEvent('timed');
           h.instance.crashes.addCrashBreadcrumb('with the consent');
+          // the end of a view has no duration when less than a second passed
+          await flushTick(1100);
           await settle(h);
           h.instance.userProfile.setProperty('late', 1);
           h.instance.consentModule.removeConsent(['users']);
@@ -357,6 +361,8 @@ export default function requestScenariosTest() {
           await settle(h);
           h.instance.consentModule.giveConsent(['sessions']);
           await h.instance.sessions.beginSession();
+          // the end of a session has no duration when less than a second passed
+          await flushTick(1100);
           await h.instance.sessions.endSession();
         });
     });

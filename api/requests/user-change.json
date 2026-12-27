@@ -131,8 +131,21 @@
       "av": "<masked>",
       "device_id": "parity-device-001",
       "dow": "<masked>",
+      "events": [
+        {
+          "count": 1,
+          "dow": "<masked>",
+          "dur": "<masked>",
+          "hour": "<masked>",
+          "id": "<masked>",
+          "key": "[CLY]_view",
+          "segmentation": {
+            "name": "Home"
+          },
+          "timestamp": "<masked>"
+        }
+      ],
       "hour": "<masked>",
-      "location": "",
       "rr": "<masked>",
       "sdk_name": "arkts-native-harmonyos",
       "sdk_version": "<masked>",
