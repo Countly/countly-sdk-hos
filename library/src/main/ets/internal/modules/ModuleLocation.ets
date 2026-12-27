@@ -100,13 +100,18 @@ export class ModuleLocation extends ModuleBase {
     await this.core.requestQueue.enqueue(body);
   }
 
-  public override async onConsentChanged(added: string[], removed: string[], _source: ConsentChangeSource): Promise<void> {
-    if (removed.indexOf(CountlyFeature.LOCATION) !== -1) {
-      // Erasure request per dev guide.
-      const params: Record<string, string> = this.core.requestBuilder.baseParams();
-      params['location'] = '';
-      const body: string = Utils.buildQueryString(params);
-      await this.core.requestQueue.enqueue(body);
-    }
+  public override async onConsentChanged(added: string[], removed: string[], source: ConsentChangeSource): Promise<void> {
+    // While no consent is required, a change of the user reports a removal too, but the location keeps its consent.
+    if (removed.indexOf(CountlyFeature.LOCATION) === -1 || this.core.consentModule.hasConsent(CountlyFeature.LOCATION)) return;
+    this.config.initialLocationCountry = null;
+    this.config.initialLocationCity = null;
+    this.config.initialLocationGps = null;
+    this.config.initialLocationIp = null;
+    // The user that leaves keeps the location the server has.
+    if (source === ConsentChangeSource.DeviceIDChangedNotMerged) return;
+    const params: Record<string, string> = this.core.requestBuilder.baseParams();
+    params['location'] = '';
+    const body: string = Utils.buildQueryString(params);
+    await this.core.requestQueue.enqueue(body);
   }
 }

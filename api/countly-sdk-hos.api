@@ -134,6 +134,7 @@ CountlyInstance: readonly requests: RequestQueueApi;
 CountlyInstance: readonly sessions: SessionsApi;
 CountlyInstance: readonly userProfile: UserProfileApi;
 CountlyInstance: readonly views: ViewsApi;
+CountlyInstance: readonly viewsModule: ModuleViews;
 CountlyInstance: requestBuilder: RequestBuilder;
 CountlyInstance: requestQueue: RequestQueue;
 CountlyInstance: resolveUnknownConsent(givenAll: boolean): Promise<void>;

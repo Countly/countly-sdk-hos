@@ -3,6 +3,7 @@ import { RequestBuilder } from './RequestBuilder';
 import { RequestQueue } from './RequestQueue';
 import { ModuleConsent } from './modules/ModuleConsent';
 import { ModuleDeviceId } from './modules/ModuleDeviceId';
+import { ModuleViews } from './modules/ModuleViews';
 import { ConsentChangeSource } from '../types/Types';
 
 /**
@@ -26,6 +27,8 @@ export interface SdkCore {
   consentModule: ModuleConsent;
   /** @internal, for module-to-module reads (consent + device id). */
   deviceIdModule: ModuleDeviceId;
+  /** @internal, for the device ID change, which ends the running views. */
+  viewsModule: ModuleViews;
 
   /** Save pending user-profile changes before a request that should include them. */
   saveUserProfileIfPending(): Promise<void>;

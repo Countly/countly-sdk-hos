@@ -353,6 +353,10 @@ export default function requestScenariosTest() {
           await h.instance.events.endEvent('timed');
           await h.instance.userProfile.save();
           await h.instance.crashes.recordHandledException(new Error('after all'));
+          h.instance.consentModule.removeConsent(['sessions']);
+          await settle(h);
+          h.instance.consentModule.giveConsent(['sessions']);
+          await h.instance.sessions.beginSession();
           await h.instance.sessions.endSession();
         });
     });

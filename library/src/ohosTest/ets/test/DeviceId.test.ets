@@ -132,6 +132,37 @@ export default function deviceIdTest() {
       expect(h.network.findCallsWithParam('events=').length).assertEqual(0);
     });
 
+    it('changeWithoutMerge_endsViewsUnderOldId', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.events.setQueueSizeToSend(1); });
+      const oldId: string = h.instance.deviceId.getID();
+      const id: string | null = await h.instance.views.startView('Main');
+      await h.instance.deviceId.changeWithoutMerge('nextUser');
+      await h.instance.views.stopViewWithID(id!, null);
+      await flushTick(60);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('%5BCLY%5D_view');
+      expect(calls.length).assertEqual(2);
+      expect(calls[1].data.indexOf(`device_id=${oldId}`) !== -1).assertTrue();
+    });
+
+    it('changeWithoutMerge_doesNotEraseTheLocation', 0, async () => {
+      // The user that leaves keeps the location the server has, with and without a consent requirement.
+      const free: Harness = await buildHarness((cfg) => { cfg.location.set('JP', 'Tokyo', null, null); });
+      const consented: Harness = await buildHarness((cfg) => {
+        cfg.consent.setRequiresConsent(true).giveAll();
+        cfg.location.set('JP', 'Tokyo', null, null);
+      });
+      await flushTick(60);
+      const before: number = consented.network.findCallsWithParam('location=').length;
+      await free.instance.deviceId.changeWithoutMerge('nextUser');
+      await consented.instance.deviceId.changeWithoutMerge('nextUser');
+      await flushTick(60);
+      expect(free.network.findCallsWithParam('location=').length).assertEqual(0);
+      expect(consented.network.findCallsWithParam('location=').length).assertEqual(before);
+      // A stored location needs a new consent of the next user, unless no consent is required.
+      expect(free.instance.config.initialLocationCity).assertEqual('Tokyo');
+      expect(consented.instance.config.initialLocationCity).assertEqual(null);
+    });
+
     it('changeWithoutMerge_emitsEndSessionUnderOldId_resumesOnForeground', 0, async () => {
       // Mirror Android sdk/ModuleDeviceId.changeDeviceIdWithoutMergeInternal:140
       // and scenario 20 step 4 of SDK_REQUEST_SCENARIOS.md: in non-manual mode

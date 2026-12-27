@@ -90,9 +90,10 @@ export class CountlyInstance implements SdkCore {
   public readonly consentModule: ModuleConsent;
   /** @internal, see consentModule note. */
   public readonly deviceIdModule: ModuleDeviceId;
+  /** @internal, see consentModule note. */
+  public readonly viewsModule: ModuleViews;
   private eventsModule: ModuleEvents;
   private sessionsModule: ModuleSessions;
-  private viewsModule: ModuleViews;
   private crashesModule: ModuleCrashes;
   private readonly userProfileModule: ModuleUserProfile;
   private locationModule: ModuleLocation;
@@ -788,8 +789,8 @@ export class CountlyInstance implements SdkCore {
    *   1. Pick the long form (`bundle.Ability`) by default; switch to the
    *      short form (`Ability`) when `enableAutomaticViewShortNames()` is on.
    *   2. Skip ability names listed via `setAutomaticViewTrackingExclusions`.
-   *   3. Hand the chosen name + global segmentation to
-   *      `viewsModule.startAutoStoppedView`, same entrypoint manual code
+   *   3. Hand the chosen name to `viewsModule.startAutomaticView`, which goes
+   *      through `startAutoStoppedView`, same entrypoint manual code
    *      uses, so all the per-view rules (auto-stop the previous one,
    *      apply view-id, dispatch through the events pipeline) come for
    *      free without duplicating ModuleViews logic here.
@@ -815,9 +816,9 @@ export class CountlyInstance implements SdkCore {
       return;
     }
     this.config.logger.healthUsage('views', 'start:a');
-    this.viewsModule.startAutoStoppedView(name, this.config.globalViewSegmentation)
+    this.viewsModule.startAutomaticView(name)
       .catch((err: Object): void => {
-        this.config.logger.e(`auto-view startAutoStoppedView rejected: ${err}`);
+        this.config.logger.e(`auto-view startAutomaticView rejected: ${err}`);
       });
   }
 

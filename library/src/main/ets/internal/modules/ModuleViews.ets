@@ -64,6 +64,8 @@ export class ModuleViews extends ModuleBase {
   private events: ModuleEvents;
   private activeViews: Map<string, ActiveView> = new Map<string, ActiveView>();
   private currentAutoStoppedId: string = '';
+  /** The name automatic view tracking gave the screen on display, empty when there is none. */
+  private shownScreen: string = '';
   /**
    * Snapshots of every active view captured at `onEnterBackground` so
    * `onEnterForeground` can restart each one with a fresh `visit:1`
@@ -139,6 +141,21 @@ export class ModuleViews extends ModuleBase {
     return id;
   }
 
+  /** Starts the automatic view of the screen that comes on display, and remembers the screen for `startShownScreen`. */
+  public async startAutomaticView(name: string): Promise<void> {
+    this.shownScreen = name;
+    await this.startAutoStoppedView(name, this.config.globalViewSegmentation);
+  }
+
+  /**
+   * Starts the automatic view of the screen on display. It does not come on display again when another user comes or when
+   * the "views" consent is given.
+   */
+  private async startShownScreen(): Promise<void> {
+    if (this.shownScreen.length === 0 || !this.config.serverConfig.automaticViewTrackingEnabled) return;
+    await this.startAutomaticView(this.shownScreen);
+  }
+
   public async startView(name: string, segmentation: SegmentationMap | null): Promise<string | null> {
     if (this.rejectIfHalted('ModuleViews', 'startView')) return null;
     if (!this.core.consentModule.hasConsent(CountlyFeature.VIEWS)) {
@@ -184,6 +201,15 @@ export class ModuleViews extends ModuleBase {
       this.config.logger.healthCode('w730', 'views');
       return;
     }
+    await this.endView(view, segmentation, false);
+  }
+
+  /**
+   * Ends a running view with its end event. `consentEnds` is true when it ends because its consent is being removed, which
+   * the end event passes.
+   */
+  private async endView(view: ActiveView, segmentation: SegmentationMap | null, consentEnds: boolean): Promise<void> {
+    const id: string = view.id;
     const durSec: number = view.startTsSec === 0 ? 0 : Math.round(Date.now() / 1000) - view.startTsSec;
     const seg: SegmentationMap = Utils.mergeMaps(view.accumulatedSegmentation, segmentation ? segmentation : {});
     const mergedGlobal: SegmentationMap = Utils.mergeMaps(this.globalSegmentation, seg);
@@ -196,7 +222,7 @@ export class ModuleViews extends ModuleBase {
     // Force the stop event's `id` field to the view id, so start/stop pairs
     // share the same id on the wire, the dashboard relies on it to
     // attribute the duration to the right view.
-    await this.events.recordViewEvent(id, finalSeg, durSec);
+    await this.events.recordViewEvent(id, finalSeg, durSec, consentEnds);
   }
 
   public pauseViewWithID(id: string): void {
@@ -321,10 +347,20 @@ export class ModuleViews extends ModuleBase {
     await this.events.recordEvent('[CLY]_orientation', seg, 1, 0, 0);
   }
 
-  public override async onConsentChanged(_added: string[], removed: string[], _source: ConsentChangeSource): Promise<void> {
-    // Clear active views when VIEWS is revoked. Also clear when SESSIONS is
-    // revoked: views are session-bound per dev guide, a view without a
-    // session on the server is an orphan and would inflate dashboards.
+  public override async consentWillChange(_added: string[], removed: string[], _source: ConsentChangeSource): Promise<void> {
+    // The views end before the session does. Also when only SESSIONS is
+    // revoked: a view without a session on the server is an orphan.
+    if (removed.indexOf(CountlyFeature.VIEWS) === -1 && removed.indexOf(CountlyFeature.SESSIONS) === -1) return;
+    if (!this.config.serverConfig.viewTrackingEnabled) return;
+    const ids: string[] = this.activeViewIds();
+    for (let i = 0; i < ids.length; i++) {
+      const view: ActiveView | undefined = this.activeViews.get(ids[i]);
+      if (view !== undefined) await this.endView(view, null, true);
+    }
+  }
+
+  public override async onConsentChanged(added: string[], removed: string[], _source: ConsentChangeSource): Promise<void> {
+    // The running views ended in `consentWillChange`, unless view tracking is off.
     const viewsRevoked: boolean = removed.indexOf(CountlyFeature.VIEWS) !== -1;
     const sessionsRevoked: boolean = removed.indexOf(CountlyFeature.SESSIONS) !== -1;
     if (viewsRevoked || sessionsRevoked) {
@@ -347,15 +383,19 @@ export class ModuleViews extends ModuleBase {
     if (removed.indexOf(CountlyFeature.USERS) !== -1) {
       this.lastOrientationMode = '';
     }
+    if (added.indexOf(CountlyFeature.VIEWS) !== -1) await this.startShownScreen();
   }
 
   public override async onDeviceIdChangedNotMerged(_oldId: string, _newId: string): Promise<void> {
     // Device id switched without merge → new user. Drop the dedupe so the
     // new user's first orientation event always fires.
     this.lastOrientationMode = '';
+    // The views ended with the previous user. Only the one of the screen on display starts again.
+    await this.startShownScreen();
   }
 
   public override onEnterBackground(): void {
+    this.shownScreen = '';
     const snapshots: ViewRestartSnapshot[] = this.snapshotViewsToRestart();
     this.restartOnForeground = snapshots;
     // Collected first so the in-loop `activeViews` mutations from

@@ -329,6 +329,35 @@ export default function eventsTest() {
       expect(call.data.indexOf('%22segmentation%22') === -1).assertTrue();
     });
 
+    it('timedEvent_needsTheConsentFromStartToEnd', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => {
+        cfg.events.setQueueSizeToSend(1);
+        cfg.consent.setRequiresConsent(true);
+      });
+      h.instance.events.startEvent('before');
+      h.instance.consentModule.giveConsent(['events']);
+      await h.instance.events.endEvent('before');
+      h.instance.events.startEvent('running');
+      h.instance.consentModule.removeConsent(['events']);
+      await flushTick(30);
+      h.instance.consentModule.giveConsent(['events']);
+      await h.instance.events.endEvent('running');
+      await flushTick(60);
+      expect(h.network.findCallsWithParam('events=').length).assertEqual(0);
+    });
+
+    it('segmentation_numbersThatJsonLacks_areLeftOut', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.events.setQueueSizeToSend(1); });
+      const segmentation: SegmentationMap = { 'good': 1, 'nan': Number.NaN, 'infinite': Number.POSITIVE_INFINITY, 'list': [1, Number.NaN] };
+      await h.instance.events.recordEvent('numbers', segmentation, Number.NaN, Number.POSITIVE_INFINITY, Number.NaN);
+      await flushTick(60);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('numbers');
+      expect(calls.length).assertEqual(1);
+      expect(calls[0].data.indexOf('%22segmentation%22%3A%7B%22good%22%3A1%7D') !== -1).assertTrue();
+      expect(calls[0].data.indexOf('%22count%22%3A1') !== -1).assertTrue();
+      expect(calls[0].data.indexOf('null')).assertEqual(-1);
+    });
+
     it('eventPayload_sumNaN_excludedFromPayload', 0, async () => {
       // Android toJSON_sumNaNCausesJSONException: a NaN sum must not land on
       // the wire. HOS JSON.stringify produces `null` for NaN. Either way the
