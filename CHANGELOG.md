@@ -25,6 +25,7 @@
 * Mitigated an issue where the health check carried the app version without the "metrics" consent.
 * Mitigated an issue where an SDK started in offline mode sent no health check until its next start.
 * Mitigated an issue where the SDK Behavior Settings were not fetched after offline mode ended.
+* Mitigated an issue where the SDK Behavior Settings were not fetched for the next user after a device ID change without merge.
 * Mitigated an issue where "changeWithMerge" in offline mode sent a merge request for the placeholder device ID and sent the queued requests under the placeholder.
 * Mitigated an issue where requests recorded in offline mode were deleted when the SDK started again in offline mode.
 * Mitigated an issue where requests that still carried the placeholder device ID at init were deleted. They are now sent under the current device ID.
