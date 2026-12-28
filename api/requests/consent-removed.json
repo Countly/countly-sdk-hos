@@ -20,6 +20,31 @@
     "params": {
       "app_key": "parity-app-key",
       "av": "<masked>",
+      "device_id": "parity-device-001",
+      "dow": "<masked>",
+      "hc": {
+        "bom": "<masked>",
+        "cbom": "<masked>",
+        "el": "<masked>",
+        "em": "<masked>",
+        "fu": "<masked>",
+        "lc": "<masked>",
+        "sc": "<masked>",
+        "wl": "<masked>"
+      },
+      "hour": "<masked>",
+      "sdk_name": "arkts-native-harmonyos",
+      "sdk_version": "<masked>",
+      "t": "0",
+      "timestamp": "<masked>",
+      "tz": "<masked>"
+    }
+  },
+  {
+    "path": "/i",
+    "params": {
+      "app_key": "parity-app-key",
+      "av": "<masked>",
       "consent": {
         "clicks": false,
         "content": false,
@@ -41,31 +66,6 @@
       "dow": "<masked>",
       "hour": "<masked>",
       "rr": "<masked>",
-      "sdk_name": "arkts-native-harmonyos",
-      "sdk_version": "<masked>",
-      "t": "0",
-      "timestamp": "<masked>",
-      "tz": "<masked>"
-    }
-  },
-  {
-    "path": "/i",
-    "params": {
-      "app_key": "parity-app-key",
-      "av": "<masked>",
-      "device_id": "parity-device-001",
-      "dow": "<masked>",
-      "hc": {
-        "bom": "<masked>",
-        "cbom": "<masked>",
-        "el": "<masked>",
-        "em": "<masked>",
-        "fu": "<masked>",
-        "lc": "<masked>",
-        "sc": "<masked>",
-        "wl": "<masked>"
-      },
-      "hour": "<masked>",
       "sdk_name": "arkts-native-harmonyos",
       "sdk_version": "<masked>",
       "t": "0",

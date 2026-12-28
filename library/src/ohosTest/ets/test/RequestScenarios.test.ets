@@ -80,8 +80,20 @@ function maskedJson(name: string, value: Object | null): Object | null {
   return sorted(value);
 }
 
-/** The record of the requests the SDK sent: each with its path and its parameters, masked, parsed and sorted. */
-function recordOf(calls: RecordedCall[]): string {
+/** Whether the SDK sends a request on its own, outside its queue: the settings request and the health check. */
+function isDirect(call: RecordedCall): boolean {
+  const sent: Record<string, string> = parseQueryParams(call.data);
+  return sent['method'] === 'sc' || sent['hc'] !== undefined;
+}
+
+/**
+ * The record of the requests the SDK sent: each with its path and its parameters, masked, parsed and sorted. The ones that
+ * are not in the queue reach the server at no fixed point among the others, so the record lists them first.
+ */
+function recordOf(sentCalls: RecordedCall[]): string {
+  const direct: RecordedCall[] = sentCalls.filter((call: RecordedCall) => isDirect(call));
+  const queued: RecordedCall[] = sentCalls.filter((call: RecordedCall) => !isDirect(call));
+  const calls: RecordedCall[] = direct.concat(queued);
   const requests: Array<Record<string, Object | null>> = [];
   for (let i = 0; i < calls.length; i++) {
     const sent: Record<string, string> = parseQueryParams(calls[i].data);
