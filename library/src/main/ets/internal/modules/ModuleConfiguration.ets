@@ -158,6 +158,11 @@ export class ModuleConfiguration extends ModuleBase {
     this.startFetchTimer();
   }
 
+  /** Fetches the settings of the next user, as the server can have others for them. */
+  public override async onDeviceIdChangedNotMerged(_oldId: string, _newId: string): Promise<void> {
+    this.triggerPostUcmRefresh();
+  }
+
   public override async onHalt(): Promise<void> {
     this.stopFetchTimer();
   }
@@ -170,7 +175,8 @@ export class ModuleConfiguration extends ModuleBase {
   /**
    * Called by `CountlyInstance.resolveUnknownConsent` on UCM exit (both
    * grant and revoke paths), when offline mode ends, and after an app key
-   * change (the new app's settings), to kick off the
+   * change (the new app's settings) or a device ID change without merge (the
+   * next user's), to kick off the
    * SBS fetch + periodic timer that `onInit` deferred. No-op while updates
    * are disabled, or while offline mode or UCM still holds the fetch.
    * Fire-and-forget per the Dart parity protocol.

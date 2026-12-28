@@ -315,6 +315,27 @@ export default function configurationTest() {
       expect(sbsCalls.length).assertEqual(1);
     });
 
+    it('changeWithoutMerge_fetchesTheSettingsOfTheNextUser', 0, async () => {
+      // The server can have other settings for another user. A merge keeps the user.
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.deviceId.setId('first_user'); });
+      await flushTick(60);
+      await h.instance.deviceId.changeWithoutMerge('next_user');
+      await flushTick(60);
+      await h.instance.deviceId.changeWithMerge('same_user');
+      await flushTick(60);
+      const fetches: RecordedCall[] = sbsFetches(h.network);
+      expect(fetches.length).assertEqual(2);
+      expect(fetches[0].data.indexOf('device_id=first_user') !== -1).assertTrue();
+      expect(fetches[1].data.indexOf('device_id=next_user') !== -1).assertTrue();
+    });
+
+    it('changeWithoutMerge_withUpdatesDisabled_fetchesNothing', 0, async () => {
+      const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.disableSDKBehaviorSettingsUpdates(); });
+      await h.instance.deviceId.changeWithoutMerge('next_user');
+      await flushTick(60);
+      expect(sbsFetches(h.network).length).assertEqual(0);
+    });
+
     it('offlineModeFromConfig_fetchWaitsAndRunsOnceWhenItEnds', 0, async () => {
       const h: Harness = await buildHarness((cfg: TestableCountlyConfig) => { cfg.deviceId.enableOfflineMode(); });
       await flushTick(60);
