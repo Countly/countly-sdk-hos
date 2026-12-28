@@ -260,21 +260,23 @@ export class ModuleDeviceId extends ModuleBase {
   }
 
   /**
-   * A change without merge, a user switch: the pending data goes out under
+   * A change without merge, a user switch: the running views end, the pending data goes out under
    * the old ID, the pre-swap hook ends the session and removes consent, then
    * the new ID is stored and the modules reset for the new user.
    */
   private async changeWithoutMergeInternal(newId: string, type: DeviceIdType): Promise<void> {
     const oldId: string = this.currentId;
     // Wire order under the OLD id:
-    //   1. flush buffered events
-    //   2. save pending user-profile changes
-    //   3. (CountlyInstance hook) end_session + consent-reset
-    //   4. swap the id (commit)
+    //   1. end the running views
+    //   2. flush buffered events
+    //   3. save pending user-profile changes
+    //   4. (CountlyInstance hook) end_session + consent-reset
+    //   5. swap the id (commit)
     // baseParams() returns the OLD id until commit() runs, so every request
-    // built in 1 to 3 carries the old device_id. Steps 1 and 2 are gated internally
+    // built in 1 to 4 carries the old device_id. Steps 2 and 3 are gated internally
     // (events queue empty, UP not dirty) so they no-op when there's nothing
     // to ship.
+    await this.core.viewsModule.stopAllViews(null);
     await this.core.flushEvents();
     await this.core.saveUserProfileIfPending();
     const beforeSwap: BeforeNonMergedSwapHook | null = this.onBeforeNonMergedSwap;

@@ -192,17 +192,19 @@ export class Utils {
 
   public static isSupportedSegmentationValue(v: SegmentationValue | undefined): boolean {
     if (v === null || v === undefined) return false;
-    const t: string = typeof v;
-    if (t === 'string' || t === 'number' || t === 'boolean') return true;
     if (Array.isArray(v)) {
       for (let i = 0; i < v.length; i++) {
-        const element: string | number | boolean = v[i];
-        const et: string = typeof element;
-        if (et !== 'string' && et !== 'number' && et !== 'boolean') return false;
+        if (!Utils.isSupportedScalar(v[i])) return false;
       }
       return true;
     }
-    return false;
+    return Utils.isSupportedScalar(v);
+  }
+
+  /** Whether JSON can carry the value: text, a boolean or a finite number. It has no NaN and no infinity. */
+  private static isSupportedScalar(v: string | number | boolean): boolean {
+    if (typeof v === 'number') return Number.isFinite(v);
+    return typeof v === 'string' || typeof v === 'boolean';
   }
 
   /** Shallow merge, b overrides a. */

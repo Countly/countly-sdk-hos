@@ -343,14 +343,26 @@ export class ModuleSessions extends ModuleBase {
   }
 
   public override async onDeviceIdChangedNotMerged(_oldId: string, _newId: string): Promise<void> {
-    // The session-end emission already happened pre-swap (see
-    // CountlyInstance's `setBeforeNonMergedSwapHook`). All that's left here
-    // is resetting the lifecycle counter so a subsequent foreground replays
-    // a clean begin_session under the new id.
-    this.lifecycleCounter = 0;
+    // The session of the previous user ended before the swap, under the old ID
+    // (see `setBeforeNonMergedSwapHook` in CountlyInstance).
+    await this.beginSessionInForeground();
   }
 
-  public override async onConsentChanged(_added: string[], removed: string[], source: ConsentChangeSource): Promise<void> {
+  /**
+   * Begins a session for automatic session tracking when the app is in the
+   * foreground and none runs: for the next user after a change without merge,
+   * and once the "sessions" consent is given.
+   */
+  private async beginSessionInForeground(): Promise<void> {
+    if (!this.config.serverConfig.automaticSessionTrackingEnabled) return;
+    if (this.lifecycleCounter === 0 || this.sessionActive) return;
+    await this.beginSessionInternal().catch((err: Object) => {
+      this.sessionActive = false;
+      this.config.logger.e(`[ModuleSessions] beginSessionInForeground, beginSessionInternal rejected: ${err}`);
+    });
+  }
+
+  public override async onConsentChanged(added: string[], removed: string[], source: ConsentChangeSource): Promise<void> {
     // Sessions consent revoked mid-session → emit a final end_session so the
     // server closes the session window. `endSessionInternal` has no internal
     // consent gate, so passing emit=true ships the request even though the
@@ -365,6 +377,7 @@ export class ModuleSessions extends ModuleBase {
     if (removed.indexOf(CountlyFeature.SESSIONS) !== -1 && this.sessionActive) {
       await this.endSessionInternal(true);
     }
+    if (added.indexOf(CountlyFeature.SESSIONS) !== -1) await this.beginSessionInForeground();
   }
 
   public override async onHalt(): Promise<void> {

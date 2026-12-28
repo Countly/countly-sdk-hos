@@ -132,12 +132,41 @@ export default function deviceIdTest() {
       expect(h.network.findCallsWithParam('events=').length).assertEqual(0);
     });
 
-    it('changeWithoutMerge_emitsEndSessionUnderOldId_resumesOnForeground', 0, async () => {
-      // Mirror Android sdk/ModuleDeviceId.changeDeviceIdWithoutMergeInternal:140
-      // and scenario 20 step 4 of SDK_REQUEST_SCENARIOS.md: in non-manual mode
-      // a changeWithoutMerge during an active session emits a closing
-      // end_session=1 under the OLD device_id before the swap. The new
-      // session only begins on the next foreground cycle.
+    it('changeWithoutMerge_endsViewsUnderOldId', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => { cfg.events.setQueueSizeToSend(1); });
+      const oldId: string = h.instance.deviceId.getID();
+      const id: string | null = await h.instance.views.startView('Main');
+      await h.instance.deviceId.changeWithoutMerge('nextUser');
+      await h.instance.views.stopViewWithID(id!, null);
+      await flushTick(60);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('%5BCLY%5D_view');
+      expect(calls.length).assertEqual(2);
+      expect(calls[1].data.indexOf(`device_id=${oldId}`) !== -1).assertTrue();
+    });
+
+    it('changeWithoutMerge_doesNotEraseTheLocation', 0, async () => {
+      // The user that leaves keeps the location the server has, with and without a consent requirement.
+      const free: Harness = await buildHarness((cfg) => { cfg.location.set('JP', 'Tokyo', null, null); });
+      const consented: Harness = await buildHarness((cfg) => {
+        cfg.consent.setRequiresConsent(true).giveAll();
+        cfg.location.set('JP', 'Tokyo', null, null);
+      });
+      await flushTick(60);
+      const before: number = consented.network.findCallsWithParam('location=').length;
+      await free.instance.deviceId.changeWithoutMerge('nextUser');
+      await consented.instance.deviceId.changeWithoutMerge('nextUser');
+      await flushTick(60);
+      expect(free.network.findCallsWithParam('location=').length).assertEqual(0);
+      expect(consented.network.findCallsWithParam('location=').length).assertEqual(before);
+      // A stored location needs a new consent of the next user, unless no consent is required.
+      expect(free.instance.config.initialLocationCity).assertEqual('Tokyo');
+      expect(consented.instance.config.initialLocationCity).assertEqual(null);
+    });
+
+    it('changeWithoutMerge_endsTheSessionUnderTheOldId_andBeginsOneForTheNextUser', 0, async () => {
+      // In non-manual mode a changeWithoutMerge during an active session emits
+      // a closing end_session=1 under the OLD device_id before the swap, and a
+      // begin_session=1 under the new one after it.
       const h: Harness = await buildHarness();
       h.instance.lifecycleForeground();
       await flushTick(60);
@@ -149,12 +178,29 @@ export default function deviceIdTest() {
       expect(endCalls.length).assertEqual(1);
       // The closing end_session must carry the OLD device_id.
       expect(endCalls[0].data.indexOf(`device_id=${oldId}`) !== -1).assertTrue();
-      // No automatic begin yet, fresh session waits for the next foreground.
-      expect(h.network.findCallsWithParam('begin_session=1').length).assertEqual(1);
+      const beginCalls = h.network.findCallsWithParam('begin_session=1');
+      expect(beginCalls.length).assertEqual(2);
+      expect(beginCalls[1].data.indexOf('device_id=nextUser') !== -1).assertTrue();
+      assertWireOrder(h.network.calls, ['begin_session=1', 'end_session=1', 'begin_session=1']);
 
-      // Background → foreground cycles the session under the new id.
+      // The session of the next user ends in the background, as any other.
       h.instance.lifecycleBackground();
       await flushTick(60);
+      const endsAfterBackground = h.network.findCallsWithParam('end_session=1');
+      expect(endsAfterBackground.length).assertEqual(2);
+      expect(endsAfterBackground[1].data.indexOf('device_id=nextUser') !== -1).assertTrue();
+    });
+
+    it('changeWithoutMerge_inTheBackground_beginsNoSession', 0, async () => {
+      const h: Harness = await buildHarness();
+      h.instance.lifecycleForeground();
+      await flushTick(60);
+      h.instance.lifecycleBackground();
+      await flushTick(60);
+      await h.instance.deviceId.changeWithoutMerge('nextUser');
+      await flushTick(60);
+      expect(h.network.findCallsWithParam('begin_session=1').length).assertEqual(1);
+
       h.instance.lifecycleForeground();
       await flushTick(60);
       const beginCalls = h.network.findCallsWithParam('begin_session=1');

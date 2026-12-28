@@ -32,9 +32,9 @@ export class ModuleConsent extends ModuleBase {
   // `=== 0` sentinel was idiomatic but not portable.
   private pendingCoalesceTimer: number | null = null;
   /**
-   * True when the constructor flipped on all initial consents (i.e.
-   * `requiresConsent && initialConsentAll`) and the matching server
-   * snapshot still needs to be shipped. `CountlyInstance.init()` calls
+   * True from the constructor on while consent is required, until the server
+   * got the starting state, also when no feature has consent yet.
+   * `CountlyInstance.init()` calls
    * `flushInitialConsentIfPending()` AFTER `deviceIdModule.resolveInitial()`
    * to ship it once `device_id` is actually known. Using a flag instead of
    * a 1s `setTimeout` avoids a race where the timer fires before
@@ -55,17 +55,18 @@ export class ModuleConsent extends ModuleBase {
     if (this.requiresConsent && config.initialConsentAll) {
       // emit=false skips the will/did-change module dispatch, at construction
       // time other modules aren't wired into core yet, so dispatching their
-      // hooks would NPE. We mark the snapshot pending so the explicit
-      // `flushInitialConsentIfPending()` call from `CountlyInstance.init()`
-      // ships it AFTER `deviceIdModule.resolveInitial()` has populated the
-      // device id. Do NOT use the 1s `scheduleConsentRequest` coalesce
-      // timer here, on slow storage init it can fire before the device id
-      // resolves and emit a request with `device_id=` empty (server 400s).
+      // hooks would NPE.
       this.giveConsentAllInternal(false).catch((err: Object) => {
         this.config.logger.e(`[ModuleConsent] constructor giveConsentAllInternal rejected: ${err}`);
       });
-      this.initialSnapshotPending = true;
     }
+    // We mark the snapshot pending so the explicit
+    // `flushInitialConsentIfPending()` call from `CountlyInstance.init()`
+    // ships it AFTER `deviceIdModule.resolveInitial()` has populated the
+    // device id. Do NOT use the 1s `scheduleConsentRequest` coalesce
+    // timer here, on slow storage init it can fire before the device id
+    // resolves and emit a request with `device_id=` empty (server 400s).
+    this.initialSnapshotPending = this.requiresConsent;
   }
 
   public hasConsent(feature: string): boolean {

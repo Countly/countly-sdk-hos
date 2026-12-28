@@ -36,10 +36,10 @@ export default function locationTest() {
 
     it('setLocation_respectsConsent', 0, async () => {
       const h: Harness = await buildHarness((cfg) => { cfg.consent.setRequiresConsent(true); });
-      // Let the deferred init-time healthcheck land before snapshotting the
-      // call count, otherwise it'd arrive between `before` and the assertion
-      // and inflate the diff that should be zero.
-      await flushTick(5);
+      // Let the init-time requests land before snapshotting the call count,
+      // otherwise they'd arrive between `before` and the assertion and inflate
+      // the diff that should be zero.
+      await flushTick(60);
       const before: number = h.network.calls.length;
       await h.instance.location.setLocation('US', 'NY', '40.7,-74.0', null);
       await flushTick(60);

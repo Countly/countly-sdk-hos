@@ -3,7 +3,7 @@ import { SdkCore } from '../SdkCore';
 import { InternalConfig } from '../InternalConfig';
 import { ListingFilters } from '../ServerConfig';
 import { Utils } from '../Utils';
-import { CountlyFeature, SegmentationMap } from '../../types/Types';
+import { ConsentChangeSource, CountlyFeature, SegmentationMap } from '../../types/Types';
 
 export class ViewIds {
   currentViewId: string;
@@ -155,14 +155,16 @@ export class ModuleEvents extends ModuleBase {
    * forcing the event's `id` field to equal the view's id. Without this, view
    * start/stop events would each generate a fresh event id and the
    * dashboard's view-id chain (start.id == stop.id, next-view.pvid ==
-   * previous-view.id) would break.
+   * previous-view.id) would break. `consentEnds` is true for a view that ends
+   * because its consent is being removed: its time was before the removal.
    */
   public async recordViewEvent(
     viewId: string,
     segmentation: SegmentationMap | null,
-    dur: number
+    dur: number,
+    consentEnds: boolean = false
   ): Promise<void> {
-    await this.recordEventAt('[CLY]_view', segmentation, 1, 0, dur, this.config.clock.nowMs(), viewId);
+    await this.recordEventAt('[CLY]_view', segmentation, 1, 0, dur, this.config.clock.nowMs(), viewId, consentEnds);
   }
 
   private async recordEventAt(
@@ -172,7 +174,8 @@ export class ModuleEvents extends ModuleBase {
     sum: number,
     dur: number,
     ts: number,
-    forcedEventId?: string
+    forcedEventId?: string,
+    consentEnds: boolean = false
   ): Promise<void> {
     // Defense-in-depth gate: `recordViewEvent` is public and calls this
     // path directly (bypassing the gate on `recordEvent`). Also catches
@@ -188,7 +191,7 @@ export class ModuleEvents extends ModuleBase {
     const requiredConsents: string[] = isInternal
       ? ModuleEvents.consentForInternalEvent(key)
       : [CountlyFeature.EVENTS];
-    if (requiredConsents.length > 0) {
+    if (requiredConsents.length > 0 && !consentEnds) {
       // Multi-consent gate: rating events accept `starRating` OR `feedback`,
       // action events accept `clicks` OR `scrolls`.
       let granted: boolean = false;
@@ -200,13 +203,18 @@ export class ModuleEvents extends ModuleBase {
         return;
       }
     }
-    if (count < 1) {
-      this.config.logger.w('[ModuleEvents] recordEvent, count < 1, clamped to 1');
+    if (!Number.isFinite(count) || count < 1) {
+      this.config.logger.w(`[ModuleEvents] recordEvent, count is not a number of at least 1 (got ${count}), using 1`);
       this.config.logger.healthCode('w750', 'events');
       count = 1;
     }
-    if (dur < 0) {
-      this.config.logger.w(`[ModuleEvents] recordEvent, duration < 0 (got ${dur}), using 0`);
+    if (!Number.isFinite(sum)) {
+      this.config.logger.w(`[ModuleEvents] recordEvent, sum is not a finite number (got ${sum}), using 0`);
+      this.config.logger.healthCode('w750', 'events');
+      sum = 0;
+    }
+    if (!Number.isFinite(dur) || dur < 0) {
+      this.config.logger.w(`[ModuleEvents] recordEvent, duration is negative or not a finite number (got ${dur}), using 0`);
       this.config.logger.healthCode('w750', 'events');
       dur = 0;
     }
@@ -316,6 +324,10 @@ export class ModuleEvents extends ModuleBase {
     if (Utils.isNullOrEmpty(key)) {
       this.config.logger.w('[ModuleEvents] startEvent, key is null/empty, ignored');
       this.config.logger.healthCode('w700', 'events');
+      return;
+    }
+    if (!this.core.consentModule.hasConsent(CountlyFeature.EVENTS)) {
+      this.config.logger.v(`[ModuleEvents] startEvent, no events consent, ignored (key=${key})`);
       return;
     }
     if (this.timed.has(key)) {
@@ -436,6 +448,12 @@ export class ModuleEvents extends ModuleBase {
         return;
       }
     }
+  }
+
+  public override onConsentChanged(_added: string[], removed: string[], _source: ConsentChangeSource): Promise<void> {
+    // A timed event that runs when the consent goes does not come back with it.
+    if (removed.indexOf(CountlyFeature.EVENTS) !== -1) this.timed.clear();
+    return Promise.resolve();
   }
 
   public override async onDeviceIdChangedNotMerged(_oldId: string, _newId: string): Promise<void> {

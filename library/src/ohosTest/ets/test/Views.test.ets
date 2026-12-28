@@ -603,9 +603,9 @@ export default function viewsTest() {
       expect(h.network.findCallsWithParam('%5BCLY%5D_view').length).assertEqual(before);
     });
 
-    it('consentRevoked_views_dropsActiveViewsWithoutEvent', 0, async () => {
-      // Port of startView_consentRemoval. Revoking views consent drops active
-      // state silently, no final view event is synthesized.
+    it('consentRevoked_views_endsActiveViews', 0, async () => {
+      // Port of startView_consentRemoval. Revoking views consent ends the
+      // active views with their time so far.
       const h: Harness = await buildHarness((cfg) => {
         cfg.events.setQueueSizeToSend(1);
         cfg.consent.setRequiresConsent(true).giveAll();
@@ -616,17 +616,42 @@ export default function viewsTest() {
       const beforeRevoke: number = h.network.findCallsWithParam('%5BCLY%5D_view').length;
       h.instance.consentModule.removeConsent(['views']);
       await flushTick(60);
-      // No extra [CLY]_view event is emitted on revoke.
-      expect(h.network.findCallsWithParam('%5BCLY%5D_view').length).assertEqual(beforeRevoke);
+      expect(h.network.findCallsWithParam('%5BCLY%5D_view').length).assertEqual(beforeRevoke + 1);
       // Calling stop afterwards is a safe no-op.
       await h.instance.views.stopViewWithID(id!, null);
       await flushTick(60);
-      expect(h.network.findCallsWithParam('%5BCLY%5D_view').length).assertEqual(beforeRevoke);
+      expect(h.network.findCallsWithParam('%5BCLY%5D_view').length).assertEqual(beforeRevoke + 1);
     });
 
-    it('consentRevoked_sessions_alsoDropsActiveViews', 0, async () => {
-      // Views are session-bound per dev guide: revoking sessions consent also
-      // clears active views (see ModuleViews.onConsentChanged).
+    it('automaticView_startsAgainForTheNextUserAndWithTheConsent', 0, async () => {
+      const h: Harness = await buildHarness((cfg) => {
+        cfg.events.setQueueSizeToSend(1);
+        cfg.views.enableAutomaticViewTracking();
+        cfg.consent.setRequiresConsent(true).giveAll();
+      });
+      await h.instance.viewsModule.startAutomaticView('EntryAbility');
+      await h.instance.deviceId.changeWithoutMerge('nextUser');
+      await flushTick(60);
+      // The start and the end of the leaving user. The next one gave no consent yet.
+      expect(h.network.findCallsWithParam('EntryAbility').length).assertEqual(2);
+      h.instance.consentModule.giveConsent(['views']);
+      await flushTick(60);
+      const calls: RecordedCall[] = h.network.findCallsWithParam('EntryAbility');
+      expect(calls.length).assertEqual(3);
+      expect(calls[1].data.indexOf('device_id=nextUser')).assertEqual(-1);
+      expect(calls[2].data.indexOf('device_id=nextUser') !== -1).assertTrue();
+      // In the background no screen is on display.
+      h.instance.consentModule.removeConsent(['views']);
+      h.instance.lifecycleForeground();
+      h.instance.lifecycleBackground();
+      h.instance.consentModule.giveConsent(['views']);
+      await flushTick(60);
+      expect(h.network.findCallsWithParam('EntryAbility').length).assertEqual(4);
+    });
+
+    it('consentRevoked_sessions_alsoEndsActiveViews', 0, async () => {
+      // A view without a session on the server is an orphan, so revoking
+      // sessions consent ends the active views too.
       const h: Harness = await buildHarness((cfg) => {
         cfg.events.setQueueSizeToSend(1);
         cfg.consent.setRequiresConsent(true).giveAll();
@@ -637,7 +662,7 @@ export default function viewsTest() {
       const beforeRevoke: number = h.network.findCallsWithParam('%5BCLY%5D_view').length;
       h.instance.consentModule.removeConsent(['sessions']);
       await flushTick(60);
-      expect(h.network.findCallsWithParam('%5BCLY%5D_view').length).assertEqual(beforeRevoke);
+      expect(h.network.findCallsWithParam('%5BCLY%5D_view').length).assertEqual(beforeRevoke + 1);
     });
 
     it('orientation_reGrantUsersConsent_resetsDedupe', 0, async () => {

@@ -1,7 +1,5 @@
 [
-  {"scenario": "consent", "rule": "consent-after-init", "reason": "The record ends before the consent request, which leaves one second later. The scenario has to wait for it."},
-  {"scenario": "consent", "rule": "consent-given", "reason": "The record ends before the consent request, which leaves one second later. The scenario has to wait for it."},
-  {"scenario": "consent", "rule": "consent-removed", "reason": "The record ends before the consent request, which leaves one second later. The scenario has to wait for it."},
   {"scenario": "parity", "rule": "session-end", "reason": "The seconds are left out when none passed since the last session request. The consent scenario shows them."},
-  {"scenario": "parity", "rule": "event-links", "reason": "An empty ID is left out. The server reads a missing ID the same way."}
+  {"scenario": "parity", "rule": "event-links", "reason": "An empty ID is left out. The server reads a missing ID the same way."},
+  {"scenario": "all", "rule": "crash-names", "names": ["crash._density", "crash._device_type", "crash._locale"], "reason": "The server ignores these names in a crash."}
 ]

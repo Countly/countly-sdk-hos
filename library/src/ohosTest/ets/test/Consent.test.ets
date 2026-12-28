@@ -93,7 +93,8 @@ export default function consentTest() {
       h.instance.consentModule.giveConsent(['sessions']);
       // Wait past the 1s coalesce window.
       await flushTick(1200);
-      expect(h.network.findCallsWithParam('consent=').length).assertEqual(1);
+      // The starting state of the init, and one for the burst.
+      expect(h.network.findCallsWithParam('consent=').length).assertEqual(2);
     });
 
     it('setConsent_booleanDispatcher', 0, async () => {
@@ -228,13 +229,15 @@ export default function consentTest() {
     });
 
     // Ported from Android ModuleConsentTests#initTimeNoConsentGivenRQ, when
-    // consent is required and no grants are provided, init does not need to
-    // emit a snapshot (HOS only sends on state changes, and no change has
-    // occurred yet from the default all-false baseline).
-    it('consentRequired_noGrantsGiven_noInitSnapshot', 0, async () => {
+    // consent is required and no grants are provided, init tells the server
+    // once that no feature has consent, before any other request of the queue.
+    it('consentRequired_noGrantsGiven_sendsTheStartingState', 0, async () => {
       const h: Harness = await buildHarness((cfg) => { cfg.consent.setRequiresConsent(true); });
       await flushTick(1200);
-      expect(h.network.findCallsWithParam('consent=').length).assertEqual(0);
+      const calls = h.network.findCallsWithParam('consent=');
+      expect(calls.length).assertEqual(1);
+      expect(calls[0].data.indexOf('%22sessions%22%3Afalse') !== -1).assertTrue();
+      expect(calls[0].data.indexOf('%3Atrue')).assertEqual(-1);
     });
 
     // Post-init coalesced grants emit a single consent= snapshot whose JSON
@@ -248,8 +251,9 @@ export default function consentTest() {
       h.instance.consentModule.giveConsent(granted);
       await flushTick(1200);
       const calls = h.network.findCallsWithParam('consent=');
-      expect(calls.length).assertEqual(1);
-      const data: string = calls[0].data;
+      // The first one is the starting state of the init.
+      expect(calls.length).assertEqual(2);
+      const data: string = calls[1].data;
       // Granted features should appear with true, omitted ones with false.
       // Data is URL-encoded JSON so quote characters are escaped (%22).
       for (let i = 0; i < granted.length; i++) {
@@ -296,8 +300,9 @@ export default function consentTest() {
       h.instance.consentModule.removeConsent([CountlyFeature.VIEWS]);
       await flushTick(1200);
       const calls = h.network.findCallsWithParam('consent=');
-      expect(calls.length).assertEqual(1);
-      const data: string = calls[0].data;
+      // The first one is the starting state of the init.
+      expect(calls.length).assertEqual(2);
+      const data: string = calls[1].data;
       expect(data.indexOf(`%22${CountlyFeature.EVENTS}%22%3Atrue`) !== -1).assertTrue();
       expect(data.indexOf(`%22${CountlyFeature.SESSIONS}%22%3Atrue`) !== -1).assertTrue();
       expect(data.indexOf(`%22${CountlyFeature.VIEWS}%22%3Afalse`) !== -1).assertTrue();
@@ -337,7 +342,8 @@ export default function consentTest() {
       h.instance.consentModule.giveConsent([CountlyFeature.EVENTS]);
       await flushTick(1200);
       const firstCount: number = h.network.findCallsWithParam('consent=').length;
-      expect(firstCount).assertEqual(1);
+      // The starting state of the init, and the grant.
+      expect(firstCount).assertEqual(2);
       // Same grant again, no-op.
       h.instance.consentModule.giveConsent([CountlyFeature.EVENTS]);
       await flushTick(1200);
